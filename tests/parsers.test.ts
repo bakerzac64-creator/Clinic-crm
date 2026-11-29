@@ -1,0 +1,209 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { describe, expect, it } from 'vitest';
+import { parseFreshaAppointmentsCsv, parseFreshaClientsCsv } from '@/lib/fresha/csv';
+import { htmlToText, parseFreshaBookingEmail, readInboundEmail } from '@/lib/fresha/email';
+import {
+  mapFreshaStatus, parseDurationMinutes, parseLocalDateTime, parseMoneyCents, zonedTimeToUtc,
+} from '@/lib/fresha/parse-utils';
+import { normalizeAuPhone, normalizeEmail } from '@/lib/phone';
+import { findClinicalWording } from '@/lib/clinical';
+import { computeLifecycle } from '@/lib/lifecycle';
+import { can, permissionsFor } from '@/lib/permissions';
+import { availableHoursPerWeek, weekWindow } from '@/lib/dashboard';
+
+const fx = (f: string) => readFileSync(join(__dirname, 'fixtures', f), 'utf8');
+const BNE = 'Australia/Brisbane';
+const REF = new Date('2026-11-29T05:00:00Z');
+
+describe('phone and email normalisation', () => {
+  it.each([
+    ['0491 570 006', '+61491570006'],
+    ['+61 491 570 156', '+61491570156'],
+    ['491570157', '+61491570157'],
+    ['(07) 3123 4567', '+61731234567'],
+    ['0011 64 21 555 1234', '+64215551234'],
+    ['+61 (0) 491 570 158', '+61491570158'],
+  ])('%s → %s', (input, out) => expect(normalizeAuPhone(input)).toBe(out));
+  it('rejects junk', () => {
+    expect(normalizeAuPhone('n/a')).toBeNull();
+    expect(normalizeAuPhone('123')).toBeNull();
+  });
+  it('lowercases emails and rejects invalid ones', () => {
+    expect(normalizeEmail(' PAT@Example.com ')).toBe('pat@example.com');
+    expect(normalizeEmail('nope')).toBeNull();
+  });
+});
+
+describe('date, money and duration parsing', () => {
+  it('reads Brisbane wall time as UTC+10', () => {
+    expect(parseLocalDateTime('25 Nov 2026', '9:00am', BNE)?.toISOString()).toBe('2026-11-24T23:00:00.000Z');
+    expect(parseLocalDateTime('26/11/2026', '14:30', BNE)?.toISOString()).toBe('2026-11-26T04:30:00.000Z');
+    expect(parseLocalDateTime('2026-12-02', '10:00 AM', BNE)?.toISOString()).toBe('2026-12-02T00:00:00.000Z');
+    expect(parseLocalDateTime('Tuesday, 2 December 2026 at 10:00am', null, BNE)?.toISOString()).toBe('2026-12-02T00:00:00.000Z');
+  });
+  it('handles Sydney daylight saving', () => {
+    expect(zonedTimeToUtc(2026, 12, 1, 9, 0, 'Australia/Sydney').toISOString()).toBe('2026-11-30T22:00:00.000Z'); // AEDT +11
+    expect(zonedTimeToUtc(2026, 6, 1, 9, 0, 'Australia/Sydney').toISOString()).toBe('2026-05-31T23:00:00.000Z'); // AEST +10
+  });
+  it('infers the year when an email omits it', () => {
+    expect(parseLocalDateTime('Wed, 2 Dec', '10:00am', BNE, REF)?.toISOString()).toBe('2026-12-02T00:00:00.000Z');
+    expect(parseLocalDateTime('Mon, 5 Jan', '9am', BNE, REF)?.getUTCFullYear()).toBe(2027);
+  });
+  it('rejects non-dates', () => expect(parseLocalDateTime('not a date', '10:00', BNE)).toBeNull());
+  it('parses money and durations', () => {
+    expect(parseMoneyCents('$1,050.00')).toBe(105000);
+    expect(parseMoneyCents('A$55')).toBe(5500);
+    expect(parseMoneyCents('')).toBeNull();
+    expect(parseDurationMinutes('50min')).toBe(50);
+    expect(parseDurationMinutes('1h 30min')).toBe(90);
+    expect(parseDurationMinutes('1h')).toBe(60);
+    expect(parseDurationMinutes('0:50')).toBe(50);
+  });
+  it('maps Fresha statuses', () => {
+    expect(mapFreshaStatus('Completed')).toBe('completed');
+    expect(mapFreshaStatus('No-show')).toBe('no_show');
+    expect(mapFreshaStatus('Cancelled')).toBe('cancelled');
+    expect(mapFreshaStatus('Confirmed')).toBe('booked');
+    expect(mapFreshaStatus('Arrived')).toBe('booked');
+  });
+});
+
+describe('Fresha client CSV', () => {
+  const r = parseFreshaClientsCsv(fx('fresha-clients.csv'), BNE);
+  it('keeps contact fields and drops notes, gender and other columns', () => {
+    expect(r.missingColumns).toEqual([]);
+    expect(r.ignoredColumns).toEqual(expect.arrayContaining(['Note', 'Gender', 'Blocked']));
+    expect(r.rows).toHaveLength(4);
+    const testy = r.rows[0];
+    expect(testy).toMatchObject({
+      externalId: '900001', firstName: 'Testy', lastName: 'McTestface', phoneE164: '+61755501234',
+      email: 'testy@example.com', dob: '1980-02-14', source: 'Google', marketingEmail: true, marketingSms: false,
+    });
+    expect(JSON.stringify(testy)).not.toMatch(/back injury|medication/);
+  });
+  it('falls back to Full Name and lower-cases email', () => {
+    expect(r.rows[1].email).toBe('pat.sample@example.com');
+    expect(r.rows[1].marketingSms).toBe(true);
+    expect(r.rows[2]).toMatchObject({ firstName: 'Jordan', lastName: 'Placeholder' });
+  });
+  it('reports a missing-column error for the wrong file', () => {
+    expect(parseFreshaClientsCsv('a,b,c\n1,2,3\n', BNE).missingColumns.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Fresha appointments CSV', () => {
+  const r = parseFreshaAppointmentsCsv(fx('fresha-appointments.csv'), BNE);
+  it('skips the report title line and maps columns', () => {
+    expect(r.missingColumns).toEqual([]);
+    expect(r.rows).toHaveLength(3);
+    expect(r.rows[0]).toMatchObject({
+      ref: 'A1001', clientName: 'Testy McTestface', service: '50 min session', resource: 'Chamber 1',
+      durationMin: 50, status: 'completed', priceCents: 10500,
+    });
+    expect(r.rows[0].startsAt.toISOString()).toBe('2026-11-24T23:00:00.000Z');
+    expect(r.rows[1]).toMatchObject({ status: 'cancelled', cancelReason: 'Client unwell' });
+    expect(r.rows[2]).toMatchObject({ ref: 'A1003', durationMin: 60, priceCents: 105000, status: 'booked' });
+  });
+  it('reports rows it could not read', () => {
+    expect(r.errors.map((e) => e.message)).toEqual([
+      expect.stringMatching(/date/), expect.stringMatching(/No client/),
+    ]);
+  });
+});
+
+describe('Fresha booking notification emails', () => {
+  it('reads a new online booking (label on one line, value on the next)', () => {
+    const text = fx('email-new-booking.txt');
+    const [subject, ...body] = text.split('\n');
+    const p = parseFreshaBookingEmail({ subject, from: 'Fresha <no-reply@fresha.com>', text: body.join('\n') }, BNE, REF);
+    expect(p).toMatchObject({
+      kind: 'created', ref: 'B7XK2Q9', clientName: 'Pat Sample', clientEmail: 'pat.sample@example.com',
+      clientPhoneE164: '+61755505678', service: '50 min session', teamMember: 'Owner', resource: 'Chamber 2',
+      durationMin: 50, priceCents: 10500, missing: [],
+    });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-02T00:00:00.000Z');
+  });
+  it('reads a cancellation with Label: value lines', () => {
+    const text = fx('email-cancelled.txt');
+    const [subject, ...body] = text.split('\n');
+    const p = parseFreshaBookingEmail({ subject, from: null, text: body.join('\n') }, BNE, REF);
+    expect(p).toMatchObject({ kind: 'cancelled', ref: 'B7XK2Q9', clientName: 'Pat Sample' });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-02T00:00:00.000Z');
+  });
+  it('reads an HTML reschedule and prefers the new time', () => {
+    const p = parseFreshaBookingEmail(readInboundEmail({ subject: 'Appointment rescheduled', html: fx('email-rescheduled.html') }), BNE, REF);
+    expect(p).toMatchObject({ kind: 'rescheduled', ref: 'R55TT01', clientName: 'Jordan Placeholder', service: '30 min session', resource: 'Chamber 1' });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-05T05:30:00.000Z');
+  });
+  it('reads a raw MIME message with quoted-printable and encoded subject', () => {
+    const e = readInboundEmail(fx('email-raw.eml'));
+    expect(e.subject).toBe('New booking: Testy McTestface');
+    const p = parseFreshaBookingEmail(e, BNE, REF);
+    expect(p).toMatchObject({ kind: 'created', ref: 'Q1W2E3', clientName: 'Testy McTestface', service: '30 min session' });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-05T22:00:00.000Z');
+  });
+  it('falls back to the subject sentence', () => {
+    const p = parseFreshaBookingEmail({ subject: 'Sam Example booked 30 min session for Sat, 6 Dec at 9:00am', from: null, text: 'Ref #ZZ9911' }, BNE, REF);
+    expect(p).toMatchObject({ kind: 'created', clientName: 'Sam Example', service: '30 min session', ref: 'ZZ9911' });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-05T23:00:00.000Z');
+  });
+  it('marks unrelated emails as unknown', () => {
+    const p = parseFreshaBookingEmail({ subject: 'Your Fresha invoice', from: null, text: 'Thanks for your payment' }, BNE, REF);
+    expect(p.kind).toBe('unknown');
+  });
+  it('converts HTML to text with entities', () => {
+    expect(htmlToText('<p>A &amp; B</p>C&nbsp;D')).toBe('A & B\nC D');
+  });
+});
+
+describe('clinical wording guard', () => {
+  it('flags clinical notes', () => {
+    expect(findClinicalWording('Has chronic back injury, on medication')).toEqual(expect.arrayContaining(['medication', 'injury or procedure']));
+    expect(findClinicalWording('Diagnosed with diabetes')).toEqual(expect.arrayContaining(['diagnosis', 'condition name']));
+  });
+  it('lets ordinary notes through', () => {
+    expect(findClinicalWording('Prefers 7am, parks out the back, found us via swim club')).toEqual([]);
+  });
+});
+
+describe('lifecycle stages', () => {
+  const now = new Date('2026-11-29T00:00:00Z');
+  const ago = (d: number) => new Date(now.getTime() - d * 86_400_000);
+  it.each([
+    [{ completed: 0, upcoming: 0, lastVisitAt: null }, 'lead'],
+    [{ completed: 0, upcoming: 1, lastVisitAt: null }, 'first_booking'],
+    [{ completed: 1, upcoming: 0, lastVisitAt: ago(5) }, 'first_booking'],
+    [{ completed: 1, upcoming: 1, lastVisitAt: ago(5) }, 'active'],
+    [{ completed: 4, upcoming: 0, lastVisitAt: ago(20) }, 'active'],
+    [{ completed: 4, upcoming: 0, lastVisitAt: ago(60) }, 'lapsed'],
+    [{ completed: 4, upcoming: 0, lastVisitAt: ago(200) }, 'lost'],
+    [{ completed: 4, upcoming: 1, lastVisitAt: ago(200) }, 'active'],
+  ] as const)('%o → %s', (stats, stage) => expect(computeLifecycle(stats, now)).toBe(stage));
+});
+
+describe('roles and permissions', () => {
+  it('owner can do everything, marketing cannot see contact details or revenue', () => {
+    expect(can('owner', 'export.all')).toBe(true);
+    expect(can('marketing', 'clients.contact_details')).toBe(false);
+    expect(can('marketing', 'revenue.view')).toBe(false);
+    expect(can('front_desk', 'revenue.view')).toBe(false);
+    expect(can('practitioner', 'leads.read')).toBe(false);
+  });
+  it('owners can toggle the overridable permissions only', () => {
+    expect(can('front_desk', 'revenue.view', { 'revenue.view': true })).toBe(true);
+    expect(permissionsFor('marketing', { 'export.all': true }).has('export.all')).toBe(false);
+  });
+});
+
+describe('dashboard maths', () => {
+  it('available hours = open hours × chambers', () => {
+    const hours = { mon: [['08:00', '18:00']], tue: [['08:00', '18:00']], wed: [['08:00', '18:00']], thu: [['08:00', '18:00']], fri: [['08:00', '18:00']], sat: [['08:00', '13:00']] } as Record<string, [string, string][]>;
+    expect(availableHoursPerWeek([hours], [3])).toBe(165);
+  });
+  it('weeks start Monday midnight in clinic time', () => {
+    const w = weekWindow(BNE, 0, new Date('2026-11-29T05:00:00Z')); // Sunday 3pm Brisbane
+    expect(w.start.toISOString()).toBe('2026-11-22T14:00:00.000Z'); // Mon 23 Nov 00:00 AEST
+    expect(w.end.toISOString()).toBe('2026-11-29T14:00:00.000Z');
+  });
+});

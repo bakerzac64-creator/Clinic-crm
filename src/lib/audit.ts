@@ -1,0 +1,44 @@
+import type { Db } from './db';
+
+export type AuditAction =
+  | 'auth.login'
+  | 'auth.login_failed'
+  | 'auth.locked'
+  | 'auth.logout'
+  | 'auth.mfa_enabled'
+  | 'auth.mfa_failed'
+  | 'session.revoked'
+  | 'clinic.switched'
+  | 'client.created'
+  | 'client.updated'
+  | 'lead.created'
+  | 'lead.stage_changed'
+  | 'import.fresha_clients'
+  | 'import.fresha_appointments'
+  | 'inbound_email.processed'
+  | 'permission.changed'
+  | 'export.run';
+
+/**
+ * Append-only audit trail. Pass clinicId = null for platform-level events
+ * (e.g. a sign-in before a clinic is chosen). The DB refuses UPDATE/DELETE.
+ */
+export async function audit(
+  db: Db,
+  e: {
+    clinicId: string | null;
+    userId: string | null;
+    action: AuditAction;
+    entity?: string;
+    entityId?: string;
+    detail?: Record<string, unknown>;
+    ip?: string | null;
+    actorKind?: 'user' | 'support' | 'system';
+  },
+) {
+  await db.query(
+    `INSERT INTO audit_log (clinic_id, actor_user_id, actor_kind, action, entity, entity_id, detail, ip)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [e.clinicId, e.userId, e.actorKind ?? 'user', e.action, e.entity ?? null, e.entityId ?? null, e.detail ?? {}, e.ip ?? null],
+  );
+}

@@ -1,0 +1,7 @@
+Appointments list,,,,,,,,,,,
+Ref #,Created Date,Scheduled Date,Time,Duration,Location,Client,Service,Team Member,Resource,Price,Status,Cancellation Reason,Net Sales
+#A1001,20 Nov 2026,25 Nov 2026,9:00am,50min,Bowen Hills,Testy McTestface,50 min session,Owner,Chamber 1,$105.00,Completed,,$105.00
+#A1002,21 Nov 2026,26/11/2026,14:30,30min,Bowen Hills,Pat Sample,30 min session,Owner,Chamber 2,$55.00,Cancelled,Client unwell,$0.00
+#A1003,22 Nov 2026,2026-12-02,10:00 AM,1h,Bowen Hills,Brand New Person,60 min session,Owner,Chamber 3,"$1,050.00",Booked,,
+#A1004,22 Nov 2026,not a date,10:00,30min,Bowen Hills,Pat Sample,30 min session,Owner,Chamber 1,$55,No-show,,
+#A1005,22 Nov 2026,27 Nov 2026,11am,30min,Bowen Hills,,30 min session,Owner,Chamber 1,$55,Completed,,

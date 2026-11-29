@@ -1,0 +1,27 @@
+import { redirect } from 'next/navigation';
+import { ActionForm } from '@/components/ActionForm';
+import { getSession } from '@/lib/auth/session';
+import { loginAction } from '../actions';
+
+export default async function LoginPage() {
+  const s = await getSession();
+  if (s && (!s.user.mfa_enabled || s.mfaPassed)) redirect('/');
+  return (
+    <div className="auth">
+      <div className="card">
+        <h1>Sign in</h1>
+        <p className="muted small">Individual staff logins only. Never share your password.</p>
+        <ActionForm action={loginAction} submitLabel="Sign in" pendingLabel="Signing in…">
+          <div className="field">
+            <label htmlFor="email">Email</label>
+            <input id="email" name="email" type="email" autoComplete="username" required autoFocus />
+          </div>
+          <div className="field">
+            <label htmlFor="password">Password</label>
+            <input id="password" name="password" type="password" autoComplete="current-password" required />
+          </div>
+        </ActionForm>
+      </div>
+    </div>
+  );
+}

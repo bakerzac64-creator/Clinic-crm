@@ -1,0 +1,198 @@
+import { notFound } from 'next/navigation';
+import { ActionForm } from '@/components/ActionForm';
+import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
+import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
+import { addLeadForClientAction, updateClientAction } from '../actions';
+
+export const dynamic = 'force-dynamic';
+
+export default async function ClientPage({ params }: { params: Promise<{ id: string }> }) {
+  const s = await requireClinicUser('clients.read');
+  const { id } = await params;
+  if (!/^[0-9a-f-]{36}$/i.test(id)) notFound();
+  const canContact = s.permissions.has('clients.contact_details');
+  const canWrite = s.permissions.has('clients.write');
+  const tz = s.clinic.timezone;
+
+  const data = await tenantDb(s, async (db) => {
+    const client = await db.one<{
+      id: string; first_name: string; last_name: string | null; phone: string | null; email: string | null;
+      lifecycle_stage: LifecycleStage; source: string | null; referral_partner_id: string | null; tags: string[];
+      notes: string | null; last_visit_at: Date | null; created_at: Date; partner: string | null; source_system: string | null;
+    }>(
+      `SELECT c.*, rp.name AS partner FROM clients c LEFT JOIN referral_partners rp ON rp.id = c.referral_partner_id
+       WHERE c.id = $1 AND c.deleted_at IS NULL`,
+      [id],
+    );
+    if (!client) return null;
+    const bookings = await db.query<{ id: string; starts_at: Date; status: string; service: string | null; resource: string | null; price_cents: number | null; pack: boolean; external_id: string | null }>(
+      `SELECT b.id, b.starts_at, b.status, s.name AS service, r.name AS resource, b.price_cents,
+              b.pack_purchase_id IS NOT NULL AS pack, b.external_id
+       FROM bookings b LEFT JOIN services s ON s.id = b.service_id LEFT JOIN resources r ON r.id = b.resource_id
+       WHERE b.client_id = $1 ORDER BY b.starts_at DESC LIMIT 100`,
+      [id],
+    );
+    const packs = await db.query<{ id: string; name: string; purchased_at: Date; credits_total: number; credits_used: number; expires_at: Date | null; price_cents: number }>(
+      `SELECT p.id, pp.name, p.purchased_at, p.credits_total, p.credits_used, p.expires_at, p.price_cents
+       FROM pack_purchases p JOIN pack_products pp ON pp.id = p.pack_product_id WHERE p.client_id = $1 ORDER BY p.purchased_at DESC`,
+      [id],
+    );
+    const leads = await db.query<{ id: string; stage: string; source: string | null; created_at: Date }>(
+      `SELECT l.id, ps.name AS stage, l.source, l.created_at FROM leads l JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id
+       WHERE l.client_id = $1 ORDER BY l.created_at DESC`,
+      [id],
+    );
+    const consents = await db.query<{ channel: string; purpose: string; status: string; captured_via: string; captured_at: Date; wording_shown: string | null }>(
+      `SELECT DISTINCT ON (channel, purpose) channel, purpose, status, captured_via, captured_at, wording_shown
+       FROM consents WHERE client_id = $1 ORDER BY channel, purpose, captured_at DESC`,
+      [id],
+    );
+    const partners = await db.query<{ id: string; name: string }>('SELECT id, name FROM referral_partners ORDER BY name');
+    return { client, bookings, packs, leads, consents, partners };
+  });
+  if (!data) notFound();
+  const { client: c, bookings, packs, leads, consents, partners } = data;
+  const show = (v: string | null) => (canContact ? (v ?? '—') : mask(v));
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>{fullName(c)}</h1>
+          <div className="row small">
+            <span className="badge">{STAGE_LABELS[c.lifecycle_stage]}</span>
+            <span className="muted">Client since {dateOnly(c.created_at, tz)}</span>
+            {c.source_system && <span className="badge grey">Synced from {c.source_system}</span>}
+          </div>
+        </div>
+        {s.permissions.has('leads.write') && (
+          <form action={addLeadForClientAction}>
+            <input type="hidden" name="client_id" value={c.id} />
+            <button className="secondary" type="submit">Add to pipeline</button>
+          </form>
+        )}
+      </div>
+
+      <div className="grid grid-2">
+        <div className="stack">
+          <div className="card">
+            <h3>Details</h3>
+            {canWrite ? (
+              <ActionForm action={updateClientAction} submitLabel="Save changes" pendingLabel="Saving…">
+                <input type="hidden" name="id" value={c.id} />
+                <div className="grid" style={{ gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+                  <div className="field"><label>First name</label><input name="first_name" defaultValue={c.first_name} required /></div>
+                  <div className="field"><label>Last name</label><input name="last_name" defaultValue={c.last_name ?? ''} /></div>
+                  {canContact ? (
+                    <>
+                      <div className="field"><label>Mobile</label><input name="phone" defaultValue={c.phone ?? ''} /></div>
+                      <div className="field"><label>Email</label><input name="email" type="email" defaultValue={c.email ?? ''} /></div>
+                    </>
+                  ) : null}
+                  <div className="field"><label>Source</label><input name="source" defaultValue={c.source ?? ''} /></div>
+                  <div className="field">
+                    <label>Referral partner</label>
+                    <select name="referral_partner_id" defaultValue={c.referral_partner_id ?? ''}>
+                      <option value="">None</option>
+                      {partners.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
+                    </select>
+                  </div>
+                </div>
+                <div className="field"><label>Tags (comma separated)</label><input name="tags" defaultValue={c.tags.join(', ')} /></div>
+                <div className="field">
+                  <label>Notes (non-clinical only)</label>
+                  <textarea name="notes" defaultValue={c.notes ?? ''} />
+                </div>
+                <div className="field small"><label><input type="checkbox" name="confirm_notes" /> Save anyway if the notes are flagged (they’re not clinical)</label></div>
+              </ActionForm>
+            ) : (
+              <table>
+                <tbody>
+                  <tr><td className="muted">Mobile</td><td>{show(c.phone)}</td></tr>
+                  <tr><td className="muted">Email</td><td>{show(c.email)}</td></tr>
+                  <tr><td className="muted">Source</td><td>{c.source ?? '—'}</td></tr>
+                  <tr><td className="muted">Referral partner</td><td>{c.partner ?? '—'}</td></tr>
+                  <tr><td className="muted">Tags</td><td>{c.tags.join(', ') || '—'}</td></tr>
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="card">
+            <h3>Marketing consent</h3>
+            {consents.filter((x) => x.purpose === 'marketing').length === 0 ? (
+              <p className="muted small">No marketing consent recorded. Only booking reminders and other transactional messages can be sent.</p>
+            ) : (
+              <table>
+                <tbody>
+                  {consents.filter((x) => x.purpose === 'marketing').map((x) => (
+                    <tr key={x.channel}>
+                      <td>{x.channel.toUpperCase()}</td>
+                      <td><span className={`badge ${x.status === 'granted' ? '' : 'grey'}`}>{x.status}</span></td>
+                      <td className="muted small">{x.captured_via} · {dateOnly(x.captured_at, tz)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+
+        <div className="stack">
+          <div className="card">
+            <h3>Packs</h3>
+            {packs.length === 0 ? <p className="muted small">No packs.</p> : (
+              <table>
+                <thead><tr><th>Pack</th><th>Bought</th><th className="num">Credits left</th><th>Expires</th></tr></thead>
+                <tbody>
+                  {packs.map((p) => (
+                    <tr key={p.id}>
+                      <td>{p.name}</td>
+                      <td>{dateOnly(p.purchased_at, tz)}</td>
+                      <td className="num">{p.credits_total - p.credits_used} / {p.credits_total}</td>
+                      <td>{dateOnly(p.expires_at, tz)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="card">
+            <h3>Pipeline</h3>
+            {leads.length === 0 ? <p className="muted small">Not on the pipeline.</p> : (
+              <table>
+                <tbody>
+                  {leads.map((l) => (
+                    <tr key={l.id}><td><a href="/pipeline">{l.stage}</a></td><td className="muted">{l.source ?? '—'}</td><td>{dateOnly(l.created_at, tz)}</td></tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+
+          <div className="card table-wrap">
+            <h3>Bookings</h3>
+            {bookings.length === 0 ? <p className="muted small">No bookings yet.</p> : (
+              <table>
+                <thead><tr><th>When</th><th>Service</th><th>Chamber</th><th>Status</th><th className="num">Paid</th></tr></thead>
+                <tbody>
+                  {bookings.map((b) => (
+                    <tr key={b.id}>
+                      <td>{dateTime(b.starts_at, tz)}</td>
+                      <td>{b.service ?? '—'}</td>
+                      <td>{b.resource ?? '—'}</td>
+                      <td><span className={`badge ${b.status === 'completed' ? '' : b.status === 'booked' ? 'warn' : 'grey'}`}>{b.status.replace('_', '-')}</span></td>
+                      <td className="num">{b.pack ? 'Pack' : s.permissions.has('revenue.view') ? money(b.price_cents) : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </div>
+      </div>
+    </>
+  );
+}

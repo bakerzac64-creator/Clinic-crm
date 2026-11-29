@@ -1,0 +1,6 @@
+Client ID,First Name,Last Name,Full Name,Mobile Number,Telephone,Email,Gender,Date of Birth,Added,Note,Referral Source,Accepts Marketing,Accepts SMS Marketing,Blocked
+900001,Testy,McTestface,Testy McTestface,07 5550 1234,,testy@example.com,Male,1980-02-14,12 Jan 2026,"Has chronic back injury, on medication",Google,Yes,No,No
+900002,Pat,Sample,Pat Sample,+61 7 5550 5678,,PAT.SAMPLE@example.com,,,03/02/2026,,Instagram,No,Yes,No
+900003,,,Jordan Placeholder,,,jordan.p@example.com,,,,,,,,
+900004,Nobody,,Nobody,,,,,,,,,,,
+,,,,,,,,,,,,,,

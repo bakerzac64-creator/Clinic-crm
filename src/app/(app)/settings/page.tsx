@@ -1,0 +1,97 @@
+import { IDLE_TIMEOUT_HOURS, requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { dateTime } from '@/lib/format';
+import { ROLE_LABELS, type Role } from '@/lib/permissions';
+import { revokeSessionAction } from './actions';
+
+export const dynamic = 'force-dynamic';
+
+export default async function SettingsPage() {
+  const s = await requireClinicUser();
+  const isOwner = s.permissions.has('staff.manage');
+  const tz = s.clinic.timezone;
+
+  const { staff, sessions } = await tenantDb(s, async (db) => {
+    const staff = await db.query<{ user_id: string; name: string; email: string; role: Role; mfa_enabled: boolean; status: string }>(
+      `SELECT u.id AS user_id, u.name, u.email, m.role, u.mfa_enabled, m.status
+       FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.clinic_id = $1 ORDER BY m.role, u.name`,
+      [s.clinic.id],
+    );
+    const userIds = isOwner ? staff.map((x) => x.user_id) : [s.user.id];
+    const sessions = await db.query<{ id: string; user_id: string; name: string; ip: string | null; user_agent: string | null; created_at: Date; last_seen_at: Date }>(
+      `SELECT se.id, se.user_id, u.name, se.ip, se.user_agent, se.created_at, se.last_seen_at
+       FROM sessions se JOIN users u ON u.id = se.user_id
+       WHERE se.user_id = ANY($1::uuid[]) AND se.revoked_at IS NULL
+         AND se.last_seen_at > now() - make_interval(hours => $2)
+       ORDER BY se.last_seen_at DESC`,
+      [userIds, IDLE_TIMEOUT_HOURS],
+    );
+    return { staff, sessions };
+  });
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Settings</h1>
+          <p className="muted small">{s.clinic.name} · timezone {tz}</p>
+        </div>
+        {s.permissions.has('audit.view') && <a className="btn secondary" href="/settings/audit">Audit log</a>}
+      </div>
+
+      <div className="grid grid-2">
+        <div className="card">
+          <h3>Your sign-in</h3>
+          <p>{s.user.name} · {s.user.email}</p>
+          <p>
+            Two-factor:{' '}
+            {s.user.mfa_enabled ? <span className="badge">On</span> : <><span className="badge warn">Off</span> <a href="/setup-2fa">Turn on</a></>}
+          </p>
+          <p className="small muted">Sessions end after {IDLE_TIMEOUT_HOURS} hours without activity. Two-factor is required for owners and managers.</p>
+        </div>
+
+        <div className="card table-wrap">
+          <h3>Staff</h3>
+          <table>
+            <thead><tr><th>Name</th><th>Role</th><th>2FA</th></tr></thead>
+            <tbody>
+              {staff.map((m) => (
+                <tr key={m.user_id}>
+                  <td>{m.name}<div className="small muted">{m.email}</div></td>
+                  <td>{ROLE_LABELS[m.role]}{m.status !== 'active' && <span className="badge grey"> {m.status}</span>}</td>
+                  <td>{m.mfa_enabled ? <span className="badge">On</span> : <span className="badge warn">Off</span>}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="small muted" style={{ marginTop: 8 }}>Inviting staff and per-person permission toggles come in the next slice.</p>
+        </div>
+
+        <div className="card table-wrap" style={{ gridColumn: '1 / -1' }}>
+          <h3>{isOwner ? 'Active sessions (all staff)' : 'Your active sessions'}</h3>
+          <table>
+            <thead><tr><th>Who</th><th>Device</th><th>IP</th><th>Signed in</th><th>Last active</th><th /></tr></thead>
+            <tbody>
+              {sessions.map((x) => (
+                <tr key={x.id}>
+                  <td>{x.name}{x.id === s.sessionId && <span className="badge" style={{ marginLeft: 6 }}>this device</span>}</td>
+                  <td className="small muted" style={{ maxWidth: 260 }}>{x.user_agent?.slice(0, 80) ?? '—'}</td>
+                  <td className="small">{x.ip ?? '—'}</td>
+                  <td>{dateTime(x.created_at, tz)}</td>
+                  <td>{dateTime(x.last_seen_at, tz)}</td>
+                  <td>
+                    {x.id !== s.sessionId && (
+                      <form action={revokeSessionAction}>
+                        <input type="hidden" name="session_id" value={x.id} />
+                        <button className="small secondary" type="submit">Sign out</button>
+                      </form>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </>
+  );
+}
