@@ -3,3 +3,6 @@ node_modules
 .env
 *.tsbuildinfo
 coverage
+
+# Real clinic exports never go in the repo. Keep them here locally if needed.
+private/

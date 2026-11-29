@@ -54,7 +54,7 @@ const APPOINTMENT_FIELDS: FieldMap<
   | 'ref' | 'clientId' | 'client' | 'clientEmail' | 'clientPhone' | 'service' | 'teamMember' | 'resource'
   | 'date' | 'time' | 'start' | 'duration' | 'status' | 'cancelReason' | 'price' | 'netSales' | 'createdAt'
 > = {
-  ref: ['ref', 'ref no', 'ref number', 'reference', 'booking ref', 'booking reference', 'appointment ref', 'appointment id', 'appointment no'],
+  ref: ['appt ref', 'appt ref no', 'appointment reference', 'ref', 'ref no', 'ref number', 'reference', 'booking ref', 'booking reference', 'appointment ref', 'appointment id', 'appointment no'],
   clientId: ['client id', 'customer id'],
   client: ['client', 'client name', 'customer', 'customer name', 'full name'],
   clientEmail: ['client email', 'email', 'customer email'],
@@ -63,7 +63,7 @@ const APPOINTMENT_FIELDS: FieldMap<
   teamMember: ['team member', 'staff', 'staff member', 'employee', 'provider'],
   resource: ['resource', 'resources', 'room', 'chamber'],
   date: ['scheduled date', 'appointment date', 'date', 'start date', 'booking date'],
-  time: ['time', 'start time', 'scheduled time', 'appointment time'],
+  time: ['time', 'start time', 'scheduled time', 'appointment time', 'appt slot', 'appointment slot'],
   start: ['scheduled date and time', 'start', 'starts at', 'start date and time', 'appointment date and time'],
   duration: ['duration', 'duration mins', 'duration min', 'duration minutes', 'length'],
   status: ['status', 'appointment status', 'booking status'],

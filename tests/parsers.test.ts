@@ -207,3 +207,20 @@ describe('dashboard maths', () => {
     expect(w.end.toISOString()).toBe('2026-11-29T14:00:00.000Z');
   });
 });
+
+describe('Fresha appointments CSV, current report columns (Nov 2026)', () => {
+  // Header row copied from the pilot clinic's Appointments list export; rows are invented.
+  const r = parseFreshaAppointmentsCsv(fx('fresha-appointments-2026.csv'), BNE);
+  it('maps Appt. ref., Appt. slot, Duration (mins) and Net sales', () => {
+    expect(r.missingColumns).toEqual([]);
+    expect(r.errors).toEqual([]);
+    expect(r.rows[0]).toMatchObject({
+      ref: 'R2001', clientName: 'Testy McTestface', resource: 'Chamber 1', service: '50 min session',
+      durationMin: 50, status: 'completed', priceCents: 10500,
+    });
+    expect(r.rows[0].startsAt.toISOString()).toBe('2026-11-24T23:00:00.000Z');
+    expect(r.rows[1]).toMatchObject({ ref: 'R2002', status: 'cancelled', cancelReason: 'Client unwell' });
+    expect(r.rows[1].startsAt.toISOString()).toBe('2026-11-26T04:30:00.000Z');
+    expect(r.ignoredColumns).toEqual(expect.arrayContaining(['Category', 'Created by', 'Fees charged', 'Prepayments']));
+  });
+});
