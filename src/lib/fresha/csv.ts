@@ -201,6 +201,19 @@ export interface AppointmentRow {
   createdAt: Date | null;
 }
 
+/**
+ * Chamber/room for a booking. Some clinics set chambers up in Fresha as team
+ * members (the pilot clinic does: "Chamber 2 Seated Hyperbaric Seated Chamber 2"),
+ * leaving Resource empty. A "Chamber N" / "Room N" inside the name is used as
+ * the resource name so it lines up with the CRM's resources.
+ */
+export function resourceName(resource: string, teamMember: string): string | null {
+  const raw = resource || (/\b(chamber|room|pod|tank|bed)\b/i.test(teamMember) ? teamMember : '');
+  if (!raw) return null;
+  const m = raw.match(/\b(chamber|room|pod|tank|bed)\s*(\d+)\b/i);
+  return m ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}` : raw;
+}
+
 export function parseFreshaAppointmentsCsv(text: string, tz: string): ParseResult<AppointmentRow> {
   const { headers, rows } = readCsv(text);
   const { map, ignored } = resolveColumns(headers, APPOINTMENT_FIELDS);
@@ -235,7 +248,7 @@ export function parseFreshaAppointmentsCsv(text: string, tz: string): ParseResul
       clientPhoneE164: normalizeAuPhone(cell(r, map.clientPhone)),
       service: cell(r, map.service) || null,
       teamMember: cell(r, map.teamMember) || null,
-      resource: cell(r, map.resource) || null,
+      resource: resourceName(cell(r, map.resource), cell(r, map.teamMember)),
       startsAt,
       durationMin: parseDurationMinutes(cell(r, map.duration)),
       status: mapFreshaStatus(cell(r, map.status)),

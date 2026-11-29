@@ -61,7 +61,7 @@ All demo people are invented. Emails use `example.com`; mobiles use ACMA's 0491 
 Fresha has no API or webhooks for a small clinic, and the Data Connector costs A$415/location/month. The free route used here:
 
 1. **Once**: Clients → Client list → Export → CSV → upload on `/import`.
-2. **Weekly (or more often)**: Reports → Appointments list → Export CSV → upload. Overlapping ranges are fine.
+2. **Weekly (or more often)**: Reports → Appointments list → Export CSV → upload. Overlapping ranges are fine. If chambers are set up as Fresha team members (as at the pilot clinic), the "Chamber N" in the team member name is used as the chamber.
 3. **Live**: Settings → Scheduling → Booking options → Email notifications → add the clinic's CRM address shown on `/import`. Covers online bookings only; desk bookings arrive with the CSV.
 
 Fresha already sends reminders, win-back and review-link messages, so automations in later slices must not duplicate them.

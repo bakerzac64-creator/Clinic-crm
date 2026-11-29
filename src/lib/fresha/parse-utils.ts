@@ -40,7 +40,7 @@ export interface DateParts { y: number | null; m: number; d: number }
 export interface TimeParts { h: number; min: number }
 
 export function parseDatePart(s: string): DateParts | null {
-  const t = s.trim().toLowerCase().replace(/(\d)(st|nd|rd|th)\b/g, '$1');
+  const t = s.trim().toLowerCase().replace(/(\d)t(\d)/, '$1 $2').replace(/(\d)(st|nd|rd|th)\b/g, '$1');
   let m: RegExpMatchArray | null;
   if ((m = t.match(/\b(\d{4})-(\d{1,2})-(\d{1,2})\b/))) return { y: +m[1], m: +m[2], d: +m[3] };
   // Australian order: day/month/year
@@ -60,7 +60,8 @@ export function parseDatePart(s: string): DateParts | null {
 }
 
 export function parseTimePart(s: string): TimeParts | null {
-  const t = s.trim().toLowerCase();
+  const t = s.trim().toLowerCase().replace(/(\d)t(\d)/, '$1 $2'); // ISO "2026-11-27T16:00"
+
   // Strip any date-ish tokens first so "2026-11-30" isn't read as a time.
   const cleaned = t.replace(/\b\d{4}-\d{1,2}-\d{1,2}\b/, ' ').replace(/\b\d{1,2}[/.-]\d{1,2}[/.-]\d{2,4}\b/, ' ');
   let h: number;
@@ -102,6 +103,11 @@ function inferYear(m: number, d: number, ref: Date): number {
  * time in the clinic's timezone. Returns null if no date can be found.
  */
 export function parseLocalDateTime(date: string, time: string | null | undefined, tz: string, ref = new Date()): Date | null {
+  // Full ISO timestamp with an explicit offset: already an instant.
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:?\d{2})$/.test(date.trim())) {
+    const d = new Date(date.trim());
+    return isNaN(d.getTime()) ? null : d;
+  }
   const dp = parseDatePart(date);
   if (!dp) return null;
   const tp = (time && parseTimePart(time)) || parseTimePart(date) || { h: 0, min: 0 };

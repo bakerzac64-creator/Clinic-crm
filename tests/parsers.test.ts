@@ -224,3 +224,40 @@ describe('Fresha appointments CSV, current report columns (Nov 2026)', () => {
     expect(r.ignoredColumns).toEqual(expect.arrayContaining(['Category', 'Created by', 'Fees charged', 'Prepayments']));
   });
 });
+
+describe('Fresha samples copied from the pilot clinic screens (fake people)', () => {
+  it('reads the Appointments list format: combined dates, "1h 0min", "A$ 35.00", chambers as team members', () => {
+    const r = parseFreshaAppointmentsCsv(fx('fresha-appointments-screen-sample.csv'), BNE);
+    expect(r.missingColumns).toEqual([]);
+    expect(r.errors).toEqual([]);
+    expect(r.rows).toHaveLength(5);
+    expect(r.rows[0]).toMatchObject({
+      ref: 'A1B2C3D4', clientName: 'Test Person One', resource: 'Chamber 1', status: 'booked',
+      durationMin: 60, priceCents: 3500, service: 'Hyperbaric O2H2 Chamber 2',
+    });
+    expect(r.rows[0].startsAt.toISOString()).toBe('2026-11-27T06:00:00.000Z'); // 4:00pm AEST
+    expect(r.rows[0].createdAt?.toISOString()).toBe('2026-11-23T06:05:00.000Z');
+    expect(r.rows[1]).toMatchObject({ status: 'completed', resource: 'Chamber 2', priceCents: 10500 });
+    expect(r.rows[2]).toMatchObject({ status: 'cancelled', resource: 'Chamber 3', durationMin: 90, cancelReason: 'Client request' });
+    expect(r.rows[3]).toMatchObject({ status: 'no_show' });
+    expect(r.rows[3].startsAt.toISOString()).toBe('2026-11-24T03:35:00.000Z');
+  });
+  it('reads the Clients list columns', () => {
+    const r = parseFreshaClientsCsv(fx('fresha-clients-screen-sample.csv'), BNE);
+    expect(r.missingColumns).toEqual([]);
+    expect(r.rows[0]).toMatchObject({ firstName: 'Test Person', lastName: 'One', email: 'test.one@example.com', phoneE164: '+61400000001' });
+    expect(r.rows[1].email).toBeNull();
+    expect(r.ignoredColumns).toEqual(expect.arrayContaining(['Reviews', 'Sales']));
+  });
+  it('accepts ISO dates too', () => {
+    const csv = 'Appt. ref.,Client,Scheduled date,Duration (mins),Status\nX1,Test Person,2026-11-27T16:00:00,60,Confirmed\n';
+    expect(parseFreshaAppointmentsCsv(csv, BNE).rows[0].startsAt.toISOString()).toBe('2026-11-27T06:00:00.000Z');
+  });
+});
+
+describe('ISO timestamps with an offset', () => {
+  it('are taken as instants', () => {
+    expect(parseLocalDateTime('2026-11-27T16:00:00+10:00', null, BNE)?.toISOString()).toBe('2026-11-27T06:00:00.000Z');
+    expect(parseLocalDateTime('2026-11-27T06:00:00Z', null, BNE)?.toISOString()).toBe('2026-11-27T06:00:00.000Z');
+  });
+});
