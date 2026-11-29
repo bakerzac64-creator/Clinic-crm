@@ -183,6 +183,9 @@ function labelledValues(text: string): Map<string, string> {
 
 function detectKind(subject: string, text: string): BookingEmailKind {
   const s = `${subject}\n${text.slice(0, 600)}`.toLowerCase();
+  // Fresha's "new client message" emails quote the client's own words, which can
+  // say "cancel" or "booked". They are never booking events.
+  if (/new client message|has sent a message to|view and reply/.test(s)) return 'unknown';
   if (/cancel/.test(s)) return 'cancelled';
   if (/reschedul|has been moved|changed (their|the) (booking|appointment)|appointment (was )?changed/.test(s)) return 'rescheduled';
   if (/new (online )?(booking|appointment)|\bbooked\b|new reservation|booking confirmed/.test(s)) return 'created';

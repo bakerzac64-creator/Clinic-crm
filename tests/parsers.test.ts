@@ -152,6 +152,11 @@ describe('Fresha booking notification emails', () => {
     const p = parseFreshaBookingEmail({ subject: 'Your Fresha invoice', from: null, text: 'Thanks for your payment' }, BNE, REF);
     expect(p.kind).toBe('unknown');
   });
+  it('ignores client message notifications even when the message says cancel or booked', () => {
+    const p = parseFreshaBookingEmail(
+      readInboundEmail({ subject: 'New client message in Demo Hyperbaric Clinic', html: fx('email-client-message.html') }), BNE, REF);
+    expect(p.kind).toBe('unknown');
+  });
   it('converts HTML to text with entities', () => {
     expect(htmlToText('<p>A &amp; B</p>C&nbsp;D')).toBe('A & B\nC D');
   });
