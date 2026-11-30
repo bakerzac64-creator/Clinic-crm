@@ -10,6 +10,8 @@ const NAV: { href: string; label: string; perm?: Permission }[] = [
   { href: '/dashboard', label: 'Dashboard', perm: 'dashboard.view' },
   { href: '/clients', label: 'Clients', perm: 'clients.read' },
   { href: '/pipeline', label: 'Pipeline', perm: 'leads.read' },
+  { href: '/messages', label: 'Messages', perm: 'automations.edit' },
+  { href: '/automations', label: 'Automations', perm: 'automations.edit' },
   { href: '/import', label: 'Fresha import', perm: 'import.run' },
   { href: '/settings', label: 'Settings' },
 ];
