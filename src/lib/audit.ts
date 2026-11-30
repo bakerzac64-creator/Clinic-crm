@@ -32,6 +32,12 @@ export type AuditAction =
   | 'automation.run'
   | 'message.approved'
   | 'message.rejected'
+  | 'review.feedback_received'
+  | 'review.added'
+  | 'review.updated'
+  | 'review.published'
+  | 'review.unpublished'
+  | 'review.deleted'
   | 'clinic.settings_changed'
   | 'export.run';
 

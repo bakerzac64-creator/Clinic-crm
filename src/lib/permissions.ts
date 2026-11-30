@@ -23,6 +23,7 @@ export type Permission =
   | 'dashboard.view'
   | 'revenue.view'
   | 'automations.edit'
+  | 'reviews.manage'
   | 'audit.view'
   | 'staff.manage'
   | 'settings.manage'
@@ -31,7 +32,7 @@ export type Permission =
 const ALL: Permission[] = [
   'clients.read', 'clients.contact_details', 'clients.write', 'leads.read', 'leads.write',
   'pipeline.edit_stages', 'tasks.write', 'import.run', 'dashboard.view', 'revenue.view',
-  'automations.edit', 'audit.view', 'staff.manage', 'settings.manage', 'export.all',
+  'automations.edit', 'reviews.manage', 'audit.view', 'staff.manage', 'settings.manage', 'export.all',
 ];
 
 const MATRIX: Record<Role, Permission[]> = {
@@ -39,10 +40,11 @@ const MATRIX: Record<Role, Permission[]> = {
   manager: [
     'clients.read', 'clients.contact_details', 'clients.write', 'leads.read', 'leads.write',
     'pipeline.edit_stages', 'tasks.write', 'import.run', 'dashboard.view', 'revenue.view', 'automations.edit',
+    'reviews.manage',
   ],
   front_desk: ['clients.read', 'clients.contact_details', 'clients.write', 'leads.read', 'leads.write', 'tasks.write'],
   // Marketing sees leads and the dashboard but not client contact details by default.
-  marketing: ['clients.read', 'leads.read', 'leads.write', 'dashboard.view'],
+  marketing: ['clients.read', 'leads.read', 'leads.write', 'dashboard.view', 'reviews.manage'],
   practitioner: ['clients.read', 'clients.contact_details', 'tasks.write'],
 };
 
