@@ -23,6 +23,16 @@ export default async function LoginPage({ searchParams }: { searchParams: Promis
             <input id="password" name="password" type="password" autoComplete="current-password" required />
           </div>
         </ActionForm>
+        {process.env.DEMO_MODE === '1' && (
+          <div className="notice warn small" style={{ marginTop: 14 }}>
+            <strong>Demo with made-up clinics and people.</strong> It resets when it restarts. Password for every login: <code>demo-pass-2026</code>
+            <ul style={{ margin: '6px 0 0', paddingLeft: 18 }}>
+              <li><code>owner@hbot.demo</code>: clinic owner (asks you to set up an authenticator app)</li>
+              <li><code>marketing@hbot.demo</code>: marketing role, no phone numbers or revenue</li>
+              <li><code>admin@crm.demo</code>: super-admin console (authenticator app too)</li>
+            </ul>
+          </div>
+        )}
       </div>
     </div>
   );

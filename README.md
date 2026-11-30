@@ -30,6 +30,10 @@ npm test                             # needs a freshly seeded DB for the RLS/imp
 
 With docker compose, set `DATABASE_ADMIN_URL=postgres://postgres:postgres@127.0.0.1:5432/clinic_crm`.
 
+### Throwaway online demo (Render)
+
+`render.yaml` + [`demo/`](demo) run the app and its own Postgres in one free Render container, loaded with the fake demo clinics on every start (so it resets when Render restarts or wakes it). Fake data only, hosted outside Australia: never import real client files into it. Deploy: https://render.com/deploy?repo=https://github.com/bakerzac64-creator/Clinic-crm
+
 ### Demo logins
 
 Password for all: `demo-pass-2026`
