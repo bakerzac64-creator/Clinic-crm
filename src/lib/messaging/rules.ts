@@ -77,6 +77,7 @@ export interface MergeData {
   pack_expiry?: string | null;
   booking_link?: string | null;
   review_link?: string | null;
+  session_link?: string | null;
 }
 
 /** Fills {merge_fields}. Unknown or empty fields become blank, never "{field}". */
@@ -125,6 +126,11 @@ const OUTCOME_CLAIMS: [RegExp, string][] = [
  * Health-advertising guard rail for outgoing wording: outcome claims and
  * clinical words hold the message for the owner instead of sending.
  */
+/** Outcome claims only (cure, heal, guaranteed …). These block a page from being published. */
+export function outcomeClaims(text: string): string[] {
+  return OUTCOME_CLAIMS.filter(([re]) => re.test(text)).map(([, label]) => label);
+}
+
 export function complianceFlags(text: string): string[] {
   const flags = new Set<string>();
   for (const [re, label] of OUTCOME_CLAIMS) if (re.test(text)) flags.add(label);

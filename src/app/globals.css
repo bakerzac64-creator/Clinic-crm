@@ -142,3 +142,6 @@ html:has(.widget), html:has(.widget) body { background: transparent; }
 .quote { margin: 0; padding: 10px 12px; border-left: 3px solid var(--accent-soft); }
 .quote blockquote { margin: 0 0 4px; }
 .snippet { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; user-select: all; }
+.public-page { max-width: 640px; margin: 0 auto; padding: 24px 16px; }
+.public-page h2 { font-size: 17px; }
+.public-page ul { padding-left: 20px; margin: 0 0 10px; }
