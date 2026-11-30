@@ -1,0 +1,339 @@
+/**
+ * Demo data. Fake people only (names are invented, emails use example.com,
+ * mobiles use ACMA's reserved-for-fiction 0491 570 xxx range or are blank).
+ *
+ * Tenant 1 is shaped like the pilot clinic: a solo-operator hyperbaric clinic
+ * with 3 chambers, 30 min $55 / 50 min $105 sessions and two packs.
+ * Tenant 2 is a small second clinic, there to prove tenant isolation.
+ *
+ * Run as the owner role (DATABASE_ADMIN_URL). Every row is written with
+ * app.clinic_id set, the same way the app writes them.
+ */
+import pg from 'pg';
+import { hashPassword } from '../src/lib/crypto';
+import { normalizeAuPhone } from '../src/lib/phone';
+import { zonedTimeToUtc, utcToZonedParts } from '../src/lib/fresha/parse-utils';
+import { computeLifecycle } from '../src/lib/lifecycle';
+import { loadEnv } from './env';
+
+loadEnv();
+const DEMO_PASSWORD = 'demo-pass-2026';
+
+const client = new pg.Client({ connectionString: process.env.DATABASE_ADMIN_URL });
+await client.connect();
+const q = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await client.query(sql, params)).rows as T[];
+const one = async <T = Record<string, unknown>>(sql: string, params: unknown[] = []) => (await q<T>(sql, params))[0];
+const asClinic = (id: string) => q("SELECT set_config('app.clinic_id', $1, false)", [id]);
+
+// Deterministic randomness so every reset looks the same.
+let seed = 20261129;
+const rand = () => {
+  seed |= 0; seed = (seed + 0x6d2b79f5) | 0;
+  let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+  t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+};
+const pick = <T>(xs: T[]) => xs[Math.floor(rand() * xs.length)];
+const chance = (p: number) => rand() < p;
+const weighted = <T>(pairs: [T, number][]) => {
+  const total = pairs.reduce((a, [, w]) => a + w, 0);
+  let r = rand() * total;
+  for (const [v, w] of pairs) if ((r -= w) <= 0) return v;
+  return pairs[pairs.length - 1][0];
+};
+
+const FIRST = ['Olivia', 'Liam', 'Charlotte', 'Noah', 'Amelia', 'Jack', 'Isla', 'Oliver', 'Mia', 'William', 'Ava', 'Henry', 'Grace', 'Leo',
+  'Chloe', 'Thomas', 'Sophie', 'Lucas', 'Ruby', 'James', 'Ella', 'Harrison', 'Zara', 'Mason', 'Ivy', 'Hudson', 'Matilda', 'Archie', 'Evie',
+  'Cooper', 'Harper', 'Riley', 'Willow', 'Lachlan', 'Sienna', 'Hamish', 'Maya', 'Angus', 'Frankie', 'Kai', 'Priya', 'Arjun', 'Mei', 'Tane',
+  'Aroha', 'Nikos', 'Elena', 'Tariq', 'Leila', 'Duc', 'Linh', 'Sione', 'Grant', 'Deb', 'Craig', 'Michelle', 'Wayne', 'Kerry', 'Bruce', 'Leanne'];
+const LAST = ['Whitfield', 'Marlow', 'Ashby', 'Thornton', 'Kendrick', 'Pembury', 'Calloway', 'Brennan', 'Okafor', 'Delacroix', 'Varga',
+  'Halloran', 'Strickland', 'Moffat', 'Quill', 'Ravensworth', 'Tolliver', 'Underwood', 'Vance', 'Wexley', 'Yardley', 'Abernathy', 'Bellamy',
+  'Corrigan', 'Dunmore', 'Ellery', 'Fairweather', 'Garroway', 'Hastings', 'Ingram', 'Jessop', 'Kilbride', 'Lockhart', 'Merriweather',
+  'Northcott', 'Ormsby', 'Penhallow', 'Rutherford', 'Selwyn', 'Treloar', 'Nguyen-Hale', 'Papadakis', 'Ramaswamy', 'Te Rangi', 'Fonoti'];
+// ACMA reserves 0491 570 xxx-style numbers for use in fiction; they are never allocated.
+const FICTION_MOBILES = ['0491 570 006', '0491 570 156', '0491 570 157', '0491 570 158', '0491 570 159', '0491 570 110', '0491 570 313',
+  '0491 570 737', '0491 571 266', '0491 571 491', '0491 571 804', '0491 572 549', '0491 572 665', '0491 572 983', '0491 573 770',
+  '0491 573 087', '0491 574 118', '0491 574 632', '0491 575 254', '0491 575 789', '0491 576 398', '0491 576 801', '0491 577 426',
+  '0491 577 644', '0491 578 957', '0491 578 148', '0491 578 888', '0491 579 212', '0491 579 760', '0491 579 455'];
+
+const DAY = 86_400_000;
+const now = new Date();
+
+async function makeUser(email: string, name: string, platformAdmin = false) {
+  return (await one<{ id: string }>(
+    `INSERT INTO users (email, name, password_hash, is_platform_admin) VALUES ($1, $2, $3, $4) RETURNING id`,
+    [email, name, await hashPassword(DEMO_PASSWORD), platformAdmin],
+  )).id;
+}
+
+/** Local wall-clock date `daysFromToday` days from today in tz, at h:m. */
+function localAt(tz: string, daysFromToday: number, h: number, m: number) {
+  const p = utcToZonedParts(now, tz);
+  const d = new Date(Date.UTC(p.y, p.m - 1, p.d + daysFromToday));
+  return zonedTimeToUtc(d.getUTCFullYear(), d.getUTCMonth() + 1, d.getUTCDate(), h, m, tz);
+}
+function localDow(tz: string, daysFromToday: number) {
+  const p = utcToZonedParts(now, tz);
+  return new Date(Date.UTC(p.y, p.m - 1, p.d + daysFromToday)).getUTCDay();
+}
+
+const usedNames = new Set<string>();
+function fakePerson(i: number) {
+  let first: string, last: string;
+  do { first = pick(FIRST); last = pick(LAST); } while (usedNames.has(first + last));
+  usedNames.add(first + last);
+  const email = chance(0.85) ? `${first}.${last}`.toLowerCase().replace(/[^a-z.]/g, '') + `${i}@example.com` : null;
+  const phone = i < FICTION_MOBILES.length ? FICTION_MOBILES[i] : null;
+  return { first, last, email, phone };
+}
+
+// ───────────────────────── Reset demo tenants ─────────────────────────
+await q('BEGIN');
+await q(`DELETE FROM clinics WHERE name LIKE '%(Demo)'`);
+await q(`DELETE FROM users WHERE email LIKE '%.demo'`);
+
+// ───────────────────────── Users ─────────────────────────
+const adminId = await makeUser('admin@crm.demo', 'Platform Admin', true);
+const hbotOwner = await makeUser('owner@hbot.demo', 'Demo Owner');
+const marketer = await makeUser('marketing@hbot.demo', 'Demo Marketer');
+const cryoOwner = await makeUser('owner@northside.demo', 'Northside Owner');
+
+// ───────────────────────── Tenant 1: hyperbaric clinic ─────────────────────────
+const TZ1 = 'Australia/Brisbane';
+const hbot = (await one<{ id: string }>(
+  `INSERT INTO clinics (name, timezone, plan, status) VALUES ('Hyperbaric O2 Health (Demo)', $1, 'pilot', 'active') RETURNING id`,
+  [TZ1],
+)).id;
+await asClinic(hbot);
+await q(`INSERT INTO memberships (clinic_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'marketing')`, [hbot, hbotOwner, marketer]);
+await q(`INSERT INTO clinic_profiles (clinic_id, tone_notes, services_summary) VALUES ($1, $2, $3)`, [
+  hbot, 'Warm, plain and calm. First names. No medical claims.', 'Hyperbaric oxygen sessions in 3 private chambers. 30 or 50 minute sessions, packs available.',
+]);
+
+const OPEN_HOURS = { mon: [['08:00', '18:00']], tue: [['08:00', '18:00']], wed: [['08:00', '18:00']], thu: [['08:00', '18:00']], fri: [['08:00', '18:00']], sat: [['08:00', '13:00']] };
+const loc = (await one<{ id: string }>(
+  `INSERT INTO locations (clinic_id, name, address, open_hours) VALUES ($1, 'Bowen Hills', 'Bowen Hills QLD 4006', $2) RETURNING id`,
+  [hbot, OPEN_HOURS],
+)).id;
+const chambers: string[] = [];
+for (const n of [1, 2, 3]) {
+  chambers.push((await one<{ id: string }>(
+    `INSERT INTO resources (clinic_id, location_id, name, kind) VALUES ($1, $2, $3, 'chamber') RETURNING id`, [hbot, loc, `Chamber ${n}`],
+  )).id);
+}
+const s30 = (await one<{ id: string }>(`INSERT INTO services (clinic_id, name, duration_min, price_cents) VALUES ($1, '30 min session', 30, 5500) RETURNING id`, [hbot])).id;
+const s50 = (await one<{ id: string }>(`INSERT INTO services (clinic_id, name, duration_min, price_cents) VALUES ($1, '50 min session', 50, 10500) RETURNING id`, [hbot])).id;
+// Expiry periods are placeholders until confirmed with the clinic.
+const pack10 = (await one<{ id: string }>(
+  `INSERT INTO pack_products (clinic_id, name, credits, price_cents, expiry_days, eligible_service_ids) VALUES ($1, '10-pack', 10, 80000, 365, $2) RETURNING id`,
+  [hbot, [s30, s50]],
+)).id;
+const pack6 = (await one<{ id: string }>(
+  `INSERT INTO pack_products (clinic_id, name, credits, price_cents, expiry_days, eligible_service_ids) VALUES ($1, 'Buy 5 get 6th free', 6, 52500, 180, $2) RETURNING id`,
+  [hbot, [s30, s50]],
+)).id;
+
+const stageIds: Record<string, string> = {};
+for (const [i, [name, won, lost]] of ([
+  ['New enquiry', false, false], ['Contacted', false, false], ['Booked first session', false, false],
+  ['Attended', false, false], ['Bought pack', true, false], ['Lost', false, true],
+] as [string, boolean, boolean][]).entries()) {
+  stageIds[name] = (await one<{ id: string }>(
+    `INSERT INTO pipeline_stages (clinic_id, name, position, is_won, is_lost) VALUES ($1, $2, $3, $4, $5) RETURNING id`, [hbot, name, i, won, lost],
+  )).id;
+}
+const partners = [];
+for (const [name, type] of [['Riverside Sports Physio (demo)', 'physio'], ['Valley Chiropractic (demo)', 'chiro'], ['Brisbane Masters Swim Club (demo)', 'club'], ['Inner North PT Studio (demo)', 'pt']]) {
+  partners.push((await one<{ id: string }>(`INSERT INTO referral_partners (clinic_id, name, type) VALUES ($1, $2, $3) RETURNING id`, [hbot, name, type])).id);
+}
+await q(`INSERT INTO integrations (clinic_id, type, status) VALUES ($1, 'fresha', 'csv_and_email')`, [hbot]);
+
+// Clients: join day spread over the past ~7 months, growing toward today; some churn.
+const SOURCES: [string, number][] = [['Google', 30], ['Website', 20], ['Referral partner', 20], ['Word of mouth', 15], ['Instagram', 10], ['Walk-in', 5]];
+interface SimClient { id: string; joinDay: number; churnDay: number; gapDays: number; books: boolean; source: string }
+const sim: SimClient[] = [];
+for (let i = 0; i < 260; i++) {
+  const p = fakePerson(i);
+  const joinDay = -Math.floor(Math.sqrt(rand()) * 210) + 2; // more joiners recently
+  const source = weighted(SOURCES);
+  const partner = source === 'Referral partner' ? pick(partners) : null;
+  const churnDay = chance(0.4) ? joinDay + 7 + Math.floor(rand() * 80) : 9999;
+  const c = await one<{ id: string }>(
+    `INSERT INTO clients (clinic_id, first_name, last_name, phone, phone_e164, email, source, referral_partner_id, tags, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
+    [hbot, p.first, p.last, p.phone, normalizeAuPhone(p.phone), p.email, source, partner,
+     chance(0.15) ? ['athlete'] : chance(0.1) ? ['early-mornings'] : [], new Date(now.getTime() + Math.min(0, joinDay) * DAY)],
+  );
+  // Visit rhythm: regulars every few days, occasional visitors every couple of weeks.
+  const gapDays = weighted([[3, 15], [5, 25], [7, 30], [12, 20], [20, 10]] as [number, number][]);
+  sim.push({ id: c.id, joinDay: Math.min(0, joinDay), churnDay, gapDays, books: chance(0.85), source });
+  if (p.email && chance(0.55)) {
+    await q(`INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at)
+             VALUES ($1, $2, 'email', 'marketing', 'granted', 'Yes, send me offers and news by email. Unsubscribe any time.', 'form', $3)`,
+      [hbot, c.id, new Date(now.getTime() + Math.min(0, joinDay) * DAY)]);
+  }
+  if (p.phone && chance(0.4)) {
+    await q(`INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at)
+             VALUES ($1, $2, 'sms', 'marketing', 'granted', 'Yes, text me offers. Reply STOP to opt out.', 'verbal', $3)`,
+      [hbot, c.id, new Date(now.getTime() + Math.min(0, joinDay) * DAY)]);
+  }
+}
+
+// Bookings: each client visits on their own rhythm, placed into a free chamber slot.
+const END_DAY = 7;
+const taken = new Set<string>(); // "day|hour|chamberIndex"
+function freeSlot(day: number): { day: number; hour: number; chamber: number } | null {
+  for (let d = day; d < day + 4 && d <= END_DAY; d++) {
+    const dow = localDow(TZ1, d);
+    const hours = dow === 0 ? [] : dow === 6 ? [8, 9, 10, 11, 12] : [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
+    const order = [...hours].sort(() => rand() - 0.5);
+    for (const hour of order) {
+      for (const ch of [0, 1, 2].sort(() => rand() - 0.5)) {
+        const k = `${d}|${hour}|${ch}`;
+        if (!taken.has(k)) { taken.add(k); return { day: d, hour, chamber: ch }; }
+      }
+    }
+  }
+  return null;
+}
+
+let bookingCount = 0;
+for (const c of sim) {
+  if (!c.books) continue;
+  let day = c.joinDay + Math.floor(rand() * 5);
+  let completed = 0;
+  let pack: { id: string; left: number } | null = null;
+  let futureBooked = false;
+  while (day <= END_DAY && day < c.churnDay && !futureBooked) {
+    const slot = freeSlot(day);
+    if (!slot) break;
+    const startsAt = localAt(TZ1, slot.day, slot.hour, 0);
+    const past = startsAt < now;
+    futureBooked = !past;
+    const svc = chance(0.6) ? { id: s50, min: 50, price: 10500 } : { id: s30, min: 30, price: 5500 };
+    const status = past ? weighted([['completed', 90], ['no_show', 4], ['cancelled', 6]] as [string, number][]) : 'booked';
+    const usePack = pack !== null && pack.left > 0;
+    await q(
+      `INSERT INTO bookings (clinic_id, client_id, service_id, resource_id, starts_at, ends_at, status, price_cents, pack_purchase_id,
+                             source_system, external_id, created_at)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'fresha', $10, $11)`,
+      [hbot, c.id, svc.id, chambers[slot.chamber], startsAt, new Date(startsAt.getTime() + svc.min * 60000), status,
+       usePack ? null : svc.price, usePack ? pack!.id : null, `DEMO${100000 + bookingCount}`,
+       new Date(Math.min(now.getTime(), startsAt.getTime() - (1 + Math.floor(rand() * 7)) * DAY))],
+    );
+    bookingCount++;
+    if (status === 'completed') {
+      completed++;
+      if (usePack) {
+        pack!.left--;
+        await q(`UPDATE pack_purchases SET credits_used = credits_used + 1 WHERE id = $1`, [pack!.id]);
+      }
+      // After the first visit (or when a pack runs out) some clients buy a pack.
+      if ((completed === 1 && chance(0.35)) || (pack && pack.left === 0 && chance(0.5))) {
+        const tenPack = chance(0.6);
+        const purchasedAt = new Date(startsAt.getTime() + 60 * 60000);
+        const pp = await one<{ id: string }>(
+          `INSERT INTO pack_purchases (clinic_id, client_id, pack_product_id, purchased_at, price_cents, credits_total, expires_at, source_system)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, 'fresha') RETURNING id`,
+          [hbot, c.id, tenPack ? pack10 : pack6, purchasedAt, tenPack ? 80000 : 52500, tenPack ? 10 : 6,
+           new Date(purchasedAt.getTime() + (tenPack ? 365 : 180) * DAY)],
+        );
+        pack = { id: pp.id, left: tenPack ? 10 : 6 };
+      } else if (completed === 1 && chance(0.3)) {
+        break; // one-off visitor
+      }
+    }
+    // Pack holders come a bit more often.
+    const gap = Math.max(2, Math.round((pack && pack.left > 0 ? c.gapDays * 0.75 : c.gapDays) * (0.7 + rand() * 0.6)));
+    day = slot.day + gap;
+  }
+}
+
+// A few packs sold long ago and close to expiry, so "expiring in 30 days" has something to show.
+for (const c of sim.filter((x) => x.joinDay < -150).slice(0, 4)) {
+  const purchasedAt = new Date(now.getTime() - (180 - 12 - Math.floor(rand() * 14)) * DAY);
+  await q(`INSERT INTO pack_purchases (clinic_id, client_id, pack_product_id, purchased_at, price_cents, credits_total, credits_used, expires_at)
+           VALUES ($1, $2, $3, $4, 52500, 6, $5, $6)`, [hbot, c.id, pack6, purchasedAt, 2 + Math.floor(rand() * 3), new Date(purchasedAt.getTime() + 180 * DAY)]);
+}
+
+// Leads: recent newcomers sit on the pipeline at the stage their bookings imply.
+const recent = sim.filter((c) => c.joinDay >= -56);
+for (const c of recent) {
+  const stats = await one<{ completed: number; any: number }>(
+    `SELECT count(*) FILTER (WHERE status = 'completed')::int AS completed, count(*) FILTER (WHERE status <> 'cancelled')::int AS any FROM bookings WHERE client_id = $1`, [c.id],
+  );
+  const hasPack = (await one<{ n: number }>(`SELECT count(*)::int AS n FROM pack_purchases WHERE client_id = $1`, [c.id])).n > 0;
+  let stage = hasPack ? 'Bought pack' : stats.completed > 0 ? 'Attended' : stats.any > 0 ? 'Booked first session' : chance(0.5) ? 'New enquiry' : 'Contacted';
+  if (stage === 'Contacted' && chance(0.3)) stage = 'Lost';
+  const created = new Date(now.getTime() + c.joinDay * DAY);
+  await q(`INSERT INTO leads (clinic_id, client_id, pipeline_stage_id, source, owner_user_id, lost_reason, created_at, stage_changed_at)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+    [hbot, c.id, stageIds[stage], c.source, hbotOwner, stage === 'Lost' ? pick(['Price', 'No reply', 'Chose another clinic']) : null,
+     created, new Date(Math.min(now.getTime(), created.getTime() + (1 + rand() * 6) * DAY))]);
+}
+// Plus fresh enquiries from the last few days that haven't booked.
+for (let i = 0; i < 6; i++) {
+  const p = fakePerson(200 + i);
+  const created = new Date(now.getTime() - rand() * 4 * DAY);
+  const source = weighted(SOURCES);
+  const c = await one<{ id: string }>(
+    `INSERT INTO clients (clinic_id, first_name, last_name, email, source, referral_partner_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+    [hbot, p.first, p.last, p.email, source, source === 'Referral partner' ? pick(partners) : null, created],
+  );
+  await q(`INSERT INTO leads (clinic_id, client_id, pipeline_stage_id, source, created_at, stage_changed_at) VALUES ($1, $2, $3, $4, $5, $5)`,
+    [hbot, c.id, stageIds[i < 4 ? 'New enquiry' : 'Contacted'], source, created]);
+}
+
+// Lifecycle from bookings (same rules the app uses).
+const lc = await q<{ id: string; completed: number; upcoming: number; last_visit_at: Date | null }>(
+  `SELECT c.id, count(b.*) FILTER (WHERE b.status = 'completed')::int AS completed,
+          count(b.*) FILTER (WHERE b.status = 'booked' AND b.starts_at > now())::int AS upcoming,
+          max(b.starts_at) FILTER (WHERE b.status = 'completed') AS last_visit_at
+   FROM clients c LEFT JOIN bookings b ON b.client_id = c.id WHERE c.clinic_id = $1 GROUP BY c.id`, [hbot],
+);
+for (const r of lc) {
+  await q(`UPDATE clients SET lifecycle_stage = $2, last_visit_at = $3 WHERE id = $1`,
+    [r.id, computeLifecycle({ completed: r.completed, upcoming: r.upcoming, lastVisitAt: r.last_visit_at }), r.last_visit_at]);
+}
+await q(`INSERT INTO audit_log (clinic_id, actor_kind, action, detail) VALUES ($1, 'system', 'import.fresha_appointments', $2)`, [hbot, { note: 'Demo seed' }]);
+
+// ───────────────────────── Tenant 2: isolation check ─────────────────────────
+const TZ2 = 'Australia/Sydney';
+const cryo = (await one<{ id: string }>(
+  `INSERT INTO clinics (name, timezone, plan, status) VALUES ('Northside Cryo & Float (Demo)', $1, 'trial', 'trial') RETURNING id`, [TZ2],
+)).id;
+await asClinic(cryo);
+await q(`INSERT INTO memberships (clinic_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'marketing')`, [cryo, cryoOwner, marketer]);
+const loc2 = (await one<{ id: string }>(`INSERT INTO locations (clinic_id, name, open_hours) VALUES ($1, 'Chatswood', $2) RETURNING id`,
+  [cryo, { mon: [['07:00', '19:00']], tue: [['07:00', '19:00']], wed: [['07:00', '19:00']], thu: [['07:00', '19:00']], fri: [['07:00', '19:00']], sat: [['08:00', '14:00']], sun: [['08:00', '14:00']] }])).id;
+const room = (await one<{ id: string }>(`INSERT INTO resources (clinic_id, location_id, name, kind) VALUES ($1, $2, 'Cryo room', 'room') RETURNING id`, [cryo, loc2])).id;
+const float = (await one<{ id: string }>(`INSERT INTO services (clinic_id, name, duration_min, price_cents) VALUES ($1, 'Float 60', 60, 9000) RETURNING id`, [cryo])).id;
+for (const [i, name] of ['New enquiry', 'Contacted', 'Booked', 'Visited', 'Member'].entries()) {
+  await q(`INSERT INTO pipeline_stages (clinic_id, name, position, is_won) VALUES ($1, $2, $3, $4)`, [cryo, name, i, name === 'Member']);
+}
+for (let i = 0; i < 25; i++) {
+  const p = fakePerson(300 + i);
+  const c = await one<{ id: string }>(
+    `INSERT INTO clients (clinic_id, first_name, last_name, email, source, created_at) VALUES ($1, $2, $3, $4, 'Google', $5) RETURNING id`,
+    [cryo, p.first, p.last, p.email, new Date(now.getTime() - rand() * 60 * DAY)],
+  );
+  const day = -Math.floor(rand() * 30);
+  const startsAt = localAt(TZ2, day, 9 + Math.floor(rand() * 8), 0);
+  await q(`INSERT INTO bookings (clinic_id, client_id, service_id, resource_id, starts_at, ends_at, status, price_cents) VALUES ($1, $2, $3, $4, $5, $6, 'completed', 9000)`,
+    [cryo, c.id, float, room, startsAt, new Date(startsAt.getTime() + 3600000)]);
+  await q(`UPDATE clients SET lifecycle_stage = 'first_booking', last_visit_at = $2 WHERE id = $1`, [c.id, startsAt]);
+}
+
+await q(`INSERT INTO feedback (clinic_id, user_id, page, message) VALUES ($1, $2, '/dashboard', 'Demo: would love the Monday summary emailed to me.')`, [hbot, hbotOwner]);
+await q('COMMIT');
+await client.end();
+
+console.log(`Seeded demo data (${bookingCount} bookings for the hyperbaric demo clinic).
+
+Sign in at /login with password "${DEMO_PASSWORD}":
+  owner@hbot.demo        Owner, Hyperbaric O2 Health (Demo)   (2FA set-up required on first sign-in)
+  marketing@hbot.demo    Marketing role in both demo clinics  (no contact details, no revenue)
+  owner@northside.demo   Owner of the second demo clinic
+  admin@crm.demo         Super-admin console                  (2FA set-up required)
+`);
+void adminId;

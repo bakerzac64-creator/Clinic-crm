@@ -1,0 +1,19 @@
+From: Fresha <no-reply@fresha.com>
+To: bookings+abc@inbound.example.com.au
+Subject: =?UTF-8?Q?New_booking:_Testy_McTestface?=
+MIME-Version: 1.0
+Content-Type: multipart/alternative; boundary="b1"
+
+--b1
+Content-Type: text/plain; charset=UTF-8
+Content-Transfer-Encoding: quoted-printable
+
+Testy McTestface has booked online.=0A=
+
+Service: 30 min session=0D=0ADate: Sat, 6 Dec 2026=0D=0ATime: 8:00am=0D=0ARef: #Q1W2E3=
+
+--b1
+Content-Type: text/html; charset=UTF-8
+
+<p>ignored</p>
+--b1--

@@ -1,0 +1,98 @@
+# Clinic CRM
+
+A multi-tenant growth CRM for Australian cash-pay recovery and wellness clinics (hyperbaric, cryo, IV, red light, float, rehab). It sits beside the clinic's booking system, pulls in contacts and bookings, and turns them into leads, follow-ups and an owner dashboard.
+
+**Contact and booking data only.** No clinical notes, diagnoses, medications, Medicare/health-fund or card numbers. Built to be hosted in AWS Sydney (ap-southeast-2) so data stays in Australia.
+
+This is the first slice of V1. See [What's in this slice](#whats-in-this-slice) and [What's next](#whats-next).
+
+## Stack
+
+| Layer | Choice |
+|---|---|
+| App | Next.js 15 (App Router, server actions), TypeScript, React 19 |
+| Database | Postgres 16 with row-level security, plain SQL migrations, `pg` |
+| Auth | Own implementation: scrypt passwords, TOTP 2FA (otplib), DB-backed sessions |
+| Tests | Vitest: parsers, permissions, lifecycle, and RLS tests against a real database |
+| Hosting | Docker image → ECS Fargate or App Runner + RDS in ap-southeast-2 ([docs/deploy-aws.md](docs/deploy-aws.md)) |
+
+## Run it locally
+
+```bash
+docker compose up -d db              # or any local Postgres 16
+cp .env.example .env                 # then set APP_ENCRYPTION_KEY (command is in the file)
+npm install
+npm run db:migrate                   # creates schema, RLS policies and the crm_app role
+npm run db:seed                      # demo clinics with fake people
+npm run dev                          # http://localhost:3000
+npm test                             # needs a freshly seeded DB for the RLS/import tests
+```
+
+With docker compose, set `DATABASE_ADMIN_URL=postgres://postgres:postgres@127.0.0.1:5432/clinic_crm`.
+
+### Demo logins
+
+Password for all: `demo-pass-2026`
+
+| Email | What you see |
+|---|---|
+| `owner@hbot.demo` | Owner of **Hyperbaric O2 Health (Demo)**: 3 chambers, 30 min $55 / 50 min $105, 10-pack $800, 5+1 $525. Asked to set up 2FA on first sign-in. |
+| `marketing@hbot.demo` | Marketing role in both demo clinics. Picks a clinic; can't see client phone/email, revenue or imports. |
+| `owner@northside.demo` | Owner of a second clinic, there to prove tenant isolation. |
+| `admin@crm.demo` | Super-admin console: clinic counts and health only, no client data. 2FA required. |
+
+All demo people are invented. Emails use `example.com`; mobiles use ACMA's 0491 570 xxx range reserved for fiction.
+
+## What's in this slice
+
+- **Multi-tenant data model**: the full V1 model (34 tables) in [`db/migrations`](db/migrations), including messaging, reviews, session pages and AI tables that later slices will use.
+- **Tenant isolation in the database**: every clinic table has `clinic_id` and a Postgres RLS policy. The app connects as `crm_app` (no superuser, no BYPASSRLS) and sets `app.clinic_id` per transaction ([`src/lib/db.ts`](src/lib/db.ts)). A forgotten `WHERE` still can't leak another clinic's rows. Proven by [`tests/tenant-isolation.test.ts`](tests/tenant-isolation.test.ts).
+- **Staff logins with roles and 2FA**: individual logins, five roles (owner, manager, front desk, marketing, practitioner) with per-user toggles ([`src/lib/permissions.ts`](src/lib/permissions.ts)). 2FA is mandatory for owners, managers and super-admins. Lockout after 5 failed attempts, 12-hour idle timeout, owners can see and revoke sessions. People can belong to several clinics.
+- **Audit log**: append-only at the DB level (the app role has no UPDATE/DELETE). Sign-ins, failures, 2FA, imports, record and pipeline changes.
+- **Super-admin console** (`/admin`): runs as the `crm_platform` role, which has no grants on any client table. It can only call functions that return clinic metadata and counts. Plus the in-app feedback inbox.
+- **Clients**: list, search, detail, create, edit. Duplicate detection on mobile and email. Lifecycle stage (Lead → First booking → Active → Lapsed → Lost) computed from bookings. Marketing consent per channel with the wording captured. The notes field warns on clinical wording.
+- **Lead pipeline** (`/pipeline`): board with the default stages; move, mark lost, reopen. New online bookers land in "Booked first session" automatically.
+- **Owner dashboard**: utilisation vs the 75% gate (chamber-hours booked ÷ open hours × chambers), this week vs last week vs 8 weeks ago, 9-week trend, lead→first booking and first visit→pack conversion, leads by source, lifecycle counts, won-back clients, packs and credits, referrals per partner. Revenue only for roles allowed to see it.
+- **Fresha CSV importer** (`/import`): client list and appointments list exports. Columns are matched by name with aliases, so report-version differences don't break it. Only contact/booking fields are kept; Notes, Gender and every other column are dropped and listed back to the user. Re-imports are idempotent (bookings are keyed on Fresha's ref).
+- **Fresha booking-email parser**: Fresha emails chosen addresses on online book / reschedule / cancel. Each clinic gets a private inbound address; `POST /api/inbound/fresha/<token>` takes raw MIME or `{subject, text, html}`. There is also a paste-to-test box on the import page.
+
+## Fresha: how data gets in
+
+Fresha has no API or webhooks for a small clinic, and the Data Connector costs A$415/location/month. The free route used here:
+
+1. **Once**: Clients → Client list → Export → CSV → upload on `/import`.
+2. **Weekly (or more often)**: Reports → Appointments list → Export CSV → upload. Overlapping ranges are fine. If chambers are set up as Fresha team members (as at the pilot clinic), the "Chamber N" in the team member name is used as the chamber.
+3. **Live**: Settings → Scheduling → Booking options → Email notifications → add the clinic's CRM address shown on `/import`. Covers online bookings only; desk bookings arrive with the CSV.
+
+Fresha already sends reminders, win-back and review-link messages, so automations in later slices must not duplicate them.
+
+**To verify with real data:** the CSV column aliases and email patterns were written without a real export or notification to hand. Before the pilot, run one real clients export, one appointments export and a forwarded notification email through `/import` (the email box has a dry-run mode) and adjust [`src/lib/fresha/csv.ts`](src/lib/fresha/csv.ts) / [`email.ts`](src/lib/fresha/email.ts) and the fixtures.
+
+## Layout
+
+```
+db/migrations/        0001 schema, 0002 roles + RLS + platform functions
+scripts/              migrate.ts, seed.ts
+src/lib/              db (tenant transactions), auth/, permissions, audit, lifecycle, dashboard, fresha/
+src/app/(auth)/       login, 2FA, 2FA setup, clinic picker
+src/app/(app)/        dashboard, clients, pipeline, import, settings, audit log
+src/app/admin/        super-admin console
+src/app/api/          inbound Fresha email webhook, health check
+tests/                unit + database tests, Fresha fixtures
+```
+
+## Compliance notes (design brief, not legal advice)
+
+- Treat every record as health information (Privacy Act / APPs). Data, backups and logs stay in ap-southeast-2 (APP 8).
+- Contact and booking data only; importers drop everything else; notes warn on clinical words.
+- Marketing consent is stored per channel with the wording shown; transactional and marketing are separate purposes (Spam Act).
+- No standing support access; owner-granted, time-limited support access is modelled (`support_grants`) but not built yet.
+
+## What's next
+
+1. Staff invites, per-user permission toggles and owner-granted support access.
+2. Templates, consent-checked SMS/email sending (AU provider + SES Sydney) and the 10 automation recipes in approval mode, without duplicating Fresha's own messages.
+3. Website plug-in (enquiry form + booking button) feeding the pipeline.
+4. Session pages and the review flow with the AHPRA filter.
+5. Today screen (to-do inbox) and the AI assistant panel (Claude via Bedrock Sydney).
+6. Cliniko adapter (real API) behind the same import interface.

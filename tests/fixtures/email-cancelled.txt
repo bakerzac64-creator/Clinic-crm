@@ -1,0 +1,9 @@
+Booking cancelled: Pat Sample, Wed 2 Dec 10:00am
+
+Pat Sample cancelled their appointment.
+
+Client: Pat Sample
+Service: 50 min session
+Date: Wed, 2 Dec 2026
+Time: 10:00am
+Ref: B7XK2Q9

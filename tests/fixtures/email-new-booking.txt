@@ -1,0 +1,25 @@
+New booking: Pat Sample on Wed, 2 Dec at 10:00am
+
+Hi Hyperbaric O2 Health,
+
+Pat Sample has booked online.
+
+Client
+Pat Sample
+Email
+pat.sample@example.com
+Mobile
++61 7 5550 5678
+
+Service
+50 min session with Owner
+Date & time
+Wednesday, 2 December 2026 at 10:00am
+Duration
+50min
+Resource
+Chamber 2
+Price
+$105.00
+
+Booking ref: #B7XK2Q9

@@ -1,0 +1,113 @@
+import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { fullName } from '@/lib/format';
+import { moveLeadAction } from './actions';
+
+export const dynamic = 'force-dynamic';
+
+function age(d: Date) {
+  const days = Math.floor((Date.now() - new Date(d).getTime()) / 86_400_000);
+  return days === 0 ? 'today' : days === 1 ? '1 day' : `${days} days`;
+}
+
+export default async function PipelinePage({ searchParams }: { searchParams: Promise<{ closed?: string }> }) {
+  const s = await requireClinicUser('leads.read');
+  const showClosed = (await searchParams).closed === '1';
+  const canWrite = s.permissions.has('leads.write');
+
+  const { stages, leads } = await tenantDb(s, async (db) => {
+    const stages = await db.query<{ id: string; name: string; position: number; is_won: boolean; is_lost: boolean }>(
+      'SELECT id, name, position, is_won, is_lost FROM pipeline_stages ORDER BY position',
+    );
+    const leads = await db.query<{
+      id: string; pipeline_stage_id: string; source: string | null; stage_changed_at: Date; created_at: Date;
+      client_id: string; first_name: string; last_name: string | null; partner: string | null; lost_reason: string | null;
+    }>(
+      `SELECT l.id, l.pipeline_stage_id, l.source, l.stage_changed_at, l.created_at, l.lost_reason,
+              c.id AS client_id, c.first_name, c.last_name, rp.name AS partner
+       FROM leads l JOIN clients c ON c.id = l.client_id
+       LEFT JOIN referral_partners rp ON rp.id = c.referral_partner_id
+       JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id
+       WHERE c.deleted_at IS NULL
+         AND ($1 OR NOT (ps.is_won OR ps.is_lost) OR l.stage_changed_at > now() - interval '14 days')
+       ORDER BY l.stage_changed_at`,
+      [showClosed],
+    );
+    return { stages, leads };
+  });
+
+  const open = stages.filter((st) => !st.is_lost);
+  const lost = stages.find((st) => st.is_lost);
+
+  return (
+    <>
+      <div className="page-head">
+        <div>
+          <h1>Lead pipeline</h1>
+          <p className="muted small">
+            {showClosed ? 'Showing all leads.' : 'Won and lost leads drop off after 14 days.'}{' '}
+            <a href={showClosed ? '/pipeline' : '/pipeline?closed=1'}>{showClosed ? 'Hide old closed leads' : 'Show all'}</a>
+          </p>
+        </div>
+        {s.permissions.has('clients.write') && <a className="btn" href="/clients/new">Add enquiry</a>}
+      </div>
+      <div className="board">
+        {[...open, ...(lost ? [lost] : [])].map((st) => {
+          const items = leads.filter((l) => l.pipeline_stage_id === st.id);
+          const idx = open.findIndex((o) => o.id === st.id);
+          const prev = idx > 0 ? open[idx - 1] : null;
+          const next = idx >= 0 && idx < open.length - 1 ? open[idx + 1] : null;
+          return (
+            <section className="column" key={st.id}>
+              <h2>
+                <span>{st.name}</span>
+                <span className="badge grey">{items.length}</span>
+              </h2>
+              {items.map((l) => (
+                <div className="lead-card" key={l.id}>
+                  <div className="name"><a href={`/clients/${l.client_id}`}>{fullName(l)}</a></div>
+                  <div className="small muted">
+                    {l.partner ? `Referred by ${l.partner}` : (l.source ?? 'Unknown source')} · in stage {age(l.stage_changed_at)}
+                  </div>
+                  {l.lost_reason && <div className="small muted">Lost: {l.lost_reason}</div>}
+                  {canWrite && (
+                    <div className="row" style={{ marginTop: 6, gap: 6 }}>
+                      {prev && (
+                        <form action={moveLeadAction}>
+                          <input type="hidden" name="lead_id" value={l.id} />
+                          <input type="hidden" name="stage_id" value={prev.id} />
+                          <button className="small secondary" type="submit" title={`Back to ${prev.name}`}>←</button>
+                        </form>
+                      )}
+                      {next && (
+                        <form action={moveLeadAction}>
+                          <input type="hidden" name="lead_id" value={l.id} />
+                          <input type="hidden" name="stage_id" value={next.id} />
+                          <button className="small" type="submit" title={`Move to ${next.name}`}>{next.name} →</button>
+                        </form>
+                      )}
+                      {lost && !st.is_lost && !st.is_won && (
+                        <form action={moveLeadAction}>
+                          <input type="hidden" name="lead_id" value={l.id} />
+                          <input type="hidden" name="stage_id" value={lost.id} />
+                          <button className="small secondary" type="submit" title="Mark as lost">Lost</button>
+                        </form>
+                      )}
+                      {st.is_lost && open[0] && (
+                        <form action={moveLeadAction}>
+                          <input type="hidden" name="lead_id" value={l.id} />
+                          <input type="hidden" name="stage_id" value={open[0].id} />
+                          <button className="small secondary" type="submit">Reopen</button>
+                        </form>
+                      )}
+                    </div>
+                  )}
+                </div>
+              ))}
+              {items.length === 0 && <p className="small muted">Nothing here.</p>}
+            </section>
+          );
+        })}
+      </div>
+    </>
+  );
+}

@@ -1,0 +1,4 @@
+Appt. ref.,Client,Team member,Resource,Status,Created date,Scheduled date,Cancelled date,Category,Service,Duration (mins),Appt. slot,Created by,Cancelled by,Location,Net sales,Cancellation reason,Fees charged,Prepayments
+1A2B3C4D,Alex Testcase,Chamber 1 Seated Hyperbaric Seated Chamber 1,Hyperbaric Hydrogen/Oxygen Chamber 1,New,"28 Nov 2026, 4:05pm","2 Dec 2026, 9:00am",,General Services,Hyperbaric O2H2 Chamber 1,55min,09:00:00-09:55:00,Online booking,,Hyperbaric O2 Health,105,,0,
+5E6F7A8B,Blair Fixture,Chamber 2 Seated Hyperbaric Seated Chamber 2,No resource,Completed,"20 Nov 2026, 11:12am","27 Nov 2026, 10:00am",,General Services,Hyperbaric 60 min Session,1h 0min,10:00:00-11:00:00,Staff Member,,Hyperbaric O2 Health,55,,0,
+9C0D1E2F,Casey,Owner Name,Hyperbaric Chamber 2,No Show,"18 Nov 2026, 9:12am","26 Nov 2026, 1:30pm",,Hyperbaric Therapy,Hyperbaric 30 min Session,30min,13:30:00-14:00:00,Staff Member,,Hyperbaric O2 Health,0,,0,

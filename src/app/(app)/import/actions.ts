@@ -1,0 +1,103 @@
+'use server';
+
+import type { ActionResult } from '@/components/ActionForm';
+import { audit } from '@/lib/audit';
+import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { parseFreshaAppointmentsCsv, parseFreshaClientsCsv } from '@/lib/fresha/csv';
+import { importFreshaAppointments, importFreshaClients } from '@/lib/fresha/import';
+import { processInboundEmail } from '@/lib/fresha/inbound';
+import { dateTime } from '@/lib/format';
+
+const MAX_BYTES = 15 * 1024 * 1024;
+
+async function readUpload(form: FormData): Promise<{ text: string; name: string } | { error: string }> {
+  const file = form.get('file');
+  if (!(file instanceof File) || file.size === 0) return { error: 'Choose a CSV file first.' };
+  if (file.size > MAX_BYTES) return { error: 'That file is over 15 MB. Export a shorter date range.' };
+  if (!/\.csv$/i.test(file.name) && file.type !== 'text/csv') {
+    return { error: 'Please export as CSV from Fresha (Excel and PDF files can’t be read yet).' };
+  }
+  return { text: await file.text(), name: file.name };
+}
+
+function summary(lines: (string | false | null | undefined)[]) {
+  return lines.filter(Boolean).join('\n');
+}
+
+export async function importClientsAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('import.run');
+  const up = await readUpload(form);
+  if ('error' in up) return { error: up.error };
+  const parsed = parseFreshaClientsCsv(up.text, s.clinic.timezone);
+  if (parsed.missingColumns.length) {
+    return { error: `This doesn’t look like a Fresha client list. Missing columns: ${parsed.missingColumns.join(', ')}.` };
+  }
+  const { ip } = await requestMeta();
+  const stats = await tenantDb(s, async (db) => {
+    const stats = await importFreshaClients(db, s.clinic.id, parsed.rows);
+    const job = await db.one<{ id: string }>(
+      `INSERT INTO import_jobs (clinic_id, user_id, kind, filename, stats, errors) VALUES ($1, $2, 'fresha_clients', $3, $4, $5) RETURNING id`,
+      [s.clinic.id, s.user.id, up.name, { ...stats, ignoredColumns: parsed.ignoredColumns }, JSON.stringify(parsed.errors.slice(0, 200))],
+    );
+    await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'import.fresha_clients', entity: 'import_job', entityId: job!.id, detail: stats, ip });
+    return stats;
+  });
+  return {
+    ok: summary([
+      `Imported ${stats.rows} rows: ${stats.created} new clients, ${stats.updated} matched to existing records.`,
+      stats.consents > 0 && `${stats.consents} marketing opt-ins carried over from Fresha.`,
+      parsed.errors.length > 0 && `${parsed.errors.length} ${parsed.errors.length === 1 ? "row" : "rows"} skipped (e.g. line ${parsed.errors[0].line}: ${parsed.errors[0].message}).`,
+      parsed.ignoredColumns.length > 0 && `Not imported (by design): ${parsed.ignoredColumns.join(', ')}.`,
+    ]),
+  };
+}
+
+export async function importAppointmentsAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('import.run');
+  const up = await readUpload(form);
+  if ('error' in up) return { error: up.error };
+  const parsed = parseFreshaAppointmentsCsv(up.text, s.clinic.timezone);
+  if (parsed.missingColumns.length) {
+    return { error: `This doesn’t look like a Fresha appointments report. Missing columns: ${parsed.missingColumns.join(', ')}.` };
+  }
+  const { ip } = await requestMeta();
+  const stats = await tenantDb(s, async (db) => {
+    const stats = await importFreshaAppointments(db, s.clinic.id, parsed.rows);
+    const job = await db.one<{ id: string }>(
+      `INSERT INTO import_jobs (clinic_id, user_id, kind, filename, stats, errors) VALUES ($1, $2, 'fresha_appointments', $3, $4, $5) RETURNING id`,
+      [s.clinic.id, s.user.id, up.name, { ...stats, ignoredColumns: parsed.ignoredColumns }, JSON.stringify(parsed.errors.slice(0, 200))],
+    );
+    await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'import.fresha_appointments', entity: 'import_job', entityId: job!.id, detail: stats, ip });
+    return stats;
+  });
+  return {
+    ok: summary([
+      `Imported ${stats.rows} appointments: ${stats.created} new, ${stats.updated} updated.`,
+      stats.newClients > 0 && `${stats.newClients} ${stats.newClients === 1 ? "client wasn’t" : "clients weren’t"} in the CRM yet and ${stats.newClients === 1 ? "was" : "were"} added.`,
+      parsed.errors.length > 0 && `${parsed.errors.length} ${parsed.errors.length === 1 ? "row" : "rows"} skipped (e.g. line ${parsed.errors[0].line}: ${parsed.errors[0].message}).`,
+      parsed.ignoredColumns.length > 0 && `Not imported (by design): ${parsed.ignoredColumns.join(', ')}.`,
+      'Client stages (lead, active, lapsed…) were updated from the bookings.',
+    ]),
+  };
+}
+
+export async function testEmailAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('import.run');
+  const raw = String(form.get('raw') ?? '');
+  const subject = String(form.get('subject') ?? '');
+  if (!raw.trim()) return { error: 'Paste the email text first.' };
+  const dryRun = form.get('apply') !== 'on';
+  const input = subject ? { subject, text: raw } : raw;
+  const { parsed, result } = await processInboundEmail(s.clinic.id, input, { userId: s.user.id, dryRun });
+  const lines = [
+    `Event: ${parsed.kind}`,
+    `Client: ${parsed.clientName ?? '?'}`,
+    `Service: ${parsed.service ?? '?'}${parsed.durationMin ? ` (${parsed.durationMin} min)` : ''}`,
+    `When: ${parsed.startsAt ? dateTime(parsed.startsAt, s.clinic.timezone) : '?'}`,
+    `Chamber/resource: ${parsed.resource ?? '—'}`,
+    `Fresha ref: ${parsed.ref ?? '?'}`,
+    parsed.missing.length ? `Couldn’t read: ${parsed.missing.join(', ')}` : '',
+    result ? `\nResult: ${result.message}` : '\nDry run only. Tick “Apply it” to save.',
+  ];
+  return result?.status === 'failed' ? { error: lines.filter(Boolean).join('\n') } : { ok: lines.filter(Boolean).join('\n') };
+}
