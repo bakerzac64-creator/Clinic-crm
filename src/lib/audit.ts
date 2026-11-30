@@ -17,6 +17,17 @@ export type AuditAction =
   | 'import.fresha_appointments'
   | 'inbound_email.processed'
   | 'permission.changed'
+  | 'staff.invited'
+  | 'staff.invite_revoked'
+  | 'staff.joined'
+  | 'staff.role_changed'
+  | 'staff.disabled'
+  | 'staff.enabled'
+  | 'staff.removed'
+  | 'support.granted'
+  | 'support.revoked'
+  | 'support.session_started'
+  | 'support.session_ended'
   | 'export.run';
 
 /**

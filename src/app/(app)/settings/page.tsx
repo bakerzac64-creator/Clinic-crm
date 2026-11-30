@@ -35,7 +35,11 @@ export default async function SettingsPage() {
           <h1>Settings</h1>
           <p className="muted small">{s.clinic.name} · timezone {tz}</p>
         </div>
-        {s.permissions.has('audit.view') && <a className="btn secondary" href="/settings/audit">Audit log</a>}
+        <div className="row">
+          {isOwner && <a className="btn secondary" href="/settings/staff">Staff and invites</a>}
+          {s.permissions.has('settings.manage') && <a className="btn secondary" href="/settings/support">Support access</a>}
+          {s.permissions.has('audit.view') && <a className="btn secondary" href="/settings/audit">Audit log</a>}
+        </div>
       </div>
 
       <div className="grid grid-2">
@@ -63,7 +67,7 @@ export default async function SettingsPage() {
               ))}
             </tbody>
           </table>
-          <p className="small muted" style={{ marginTop: 8 }}>Inviting staff and per-person permission toggles come in the next slice.</p>
+          {isOwner && <p className="small" style={{ marginTop: 8 }}><a href="/settings/staff">Invite staff or change access</a></p>}
         </div>
 
         <div className="card table-wrap" style={{ gridColumn: '1 / -1' }}>
