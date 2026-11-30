@@ -4,6 +4,9 @@ import { moveLeadAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 
+/** Characters of a note shown before “show more”. */
+const NOTE_PREVIEW = 90;
+
 function age(d: Date) {
   const days = Math.floor((Date.now() - new Date(d).getTime()) / 86_400_000);
   return days === 0 ? 'today' : days === 1 ? '1 day' : `${days} days`;
@@ -13,6 +16,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
   const s = await requireClinicUser('leads.read');
   const showClosed = (await searchParams).closed === '1';
   const canWrite = s.permissions.has('leads.write');
+  const canSeeContact = s.permissions.has('clients.contact_details');
 
   const { stages, leads } = await tenantDb(s, async (db) => {
     const stages = await db.query<{ id: string; name: string; position: number; is_won: boolean; is_lost: boolean }>(
@@ -21,16 +25,23 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
     const leads = await db.query<{
       id: string; pipeline_stage_id: string; source: string | null; stage_changed_at: Date; created_at: Date;
       client_id: string; first_name: string; last_name: string | null; partner: string | null; lost_reason: string | null;
+      phone: string | null; email: string | null; interest: string | null; note: string | null; note_removed: boolean;
     }>(
+      // The note is their latest website message, or the client notes for leads added by hand.
       `SELECT l.id, l.pipeline_stage_id, l.source, l.stage_changed_at, l.created_at, l.lost_reason,
-              c.id AS client_id, c.first_name, c.last_name, rp.name AS partner
+              c.id AS client_id, c.first_name, c.last_name, rp.name AS partner,
+              CASE WHEN $2 THEN c.phone END AS phone, CASE WHEN $2 THEN c.email END AS email,
+              fs.payload->>'interest' AS interest,
+              coalesce(fs.payload->>'message', c.notes) AS note,
+              coalesce((fs.payload->>'message_removed')::boolean, false) AS note_removed
        FROM leads l JOIN clients c ON c.id = l.client_id
        LEFT JOIN referral_partners rp ON rp.id = c.referral_partner_id
+       LEFT JOIN LATERAL (SELECT payload FROM form_submissions f WHERE f.client_id = c.id ORDER BY f.created_at DESC LIMIT 1) fs ON true
        JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id
        WHERE c.deleted_at IS NULL
          AND ($1 OR NOT (ps.is_won OR ps.is_lost) OR l.stage_changed_at > now() - interval '14 days')
        ORDER BY l.stage_changed_at`,
-      [showClosed],
+      [showClosed, canSeeContact],
     );
     return { stages, leads };
   });
@@ -69,6 +80,23 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
                     {l.partner ? `Referred by ${l.partner}` : (l.source ?? 'Unknown source')} · in stage {age(l.stage_changed_at)}
                   </div>
                   {l.lost_reason && <div className="small muted">Lost: {l.lost_reason}</div>}
+                  {(l.phone || l.email) && (
+                    <div className="lead-contact small">
+                      {l.phone && <a href={`tel:${l.phone.replace(/\s+/g, '')}`}>{l.phone}</a>}
+                      {l.email && <a href={`mailto:${l.email}`}>{l.email}</a>}
+                    </div>
+                  )}
+                  {l.interest && <div className="small">Interested in {l.interest}</div>}
+                  {l.note && (l.note.length > NOTE_PREVIEW ? (
+                    <details className="lead-note small">
+                      <summary>
+                        <span className="when-closed">“{l.note.slice(0, NOTE_PREVIEW).trimEnd()}…” <span className="muted">more</span></span>
+                        <span className="when-open muted">Hide</span>
+                      </summary>
+                      <p>“{l.note}”</p>
+                    </details>
+                  ) : <div className="lead-note small">“{l.note}”</div>)}
+                  {l.note_removed && <div className="small muted">Their message looked like health details, so it wasn’t saved.</div>}
                   {canWrite && (
                     <div className="row" style={{ marginTop: 6, gap: 6 }}>
                       {prev && (
