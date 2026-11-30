@@ -3,6 +3,7 @@ import { ActionForm } from '@/components/ActionForm';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
+import { recipeByKey } from '@/lib/messaging/recipes';
 import { addLeadForClientAction, updateClientAction } from '../actions';
 
 export const dynamic = 'force-dynamic';
@@ -49,10 +50,20 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       [id],
     );
     const partners = await db.query<{ id: string; name: string }>('SELECT id, name FROM referral_partners ORDER BY name');
-    return { client, bookings, packs, leads, consents, partners };
+    const messages = await db.query<{ id: string; channel: string; body: string; status: string; created_at: Date; recipe_key: string | null }>(
+      `SELECT m.id, m.channel, m.body, m.status, m.created_at, a.recipe_key
+       FROM messages m LEFT JOIN automation_runs r ON r.id = m.automation_run_id LEFT JOIN automations a ON a.id = r.automation_id
+       WHERE m.client_id = $1 ORDER BY m.created_at DESC LIMIT 20`,
+      [id],
+    );
+    return { client, bookings, packs, leads, consents, partners, messages };
   });
   if (!data) notFound();
-  const { client: c, bookings, packs, leads, consents, partners } = data;
+  const { client: c, bookings, packs, leads, consents, partners, messages } = data;
+  const MSG_STATUS: Record<string, string> = {
+    pending_approval: 'Waiting for approval', queued: 'Approved, waiting to send', rejected: 'Not sent',
+    sent: 'Sent', delivered: 'Delivered', failed: 'Failed', received: 'Reply',
+  };
   const show = (v: string | null) => (canContact ? (v ?? '—') : mask(v));
 
   return (
@@ -169,6 +180,23 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                   ))}
                 </tbody>
               </table>
+            )}
+          </div>
+
+          <div className="card">
+            <h3>Messages</h3>
+            {messages.length === 0 ? <p className="muted small">No messages yet.</p> : (
+              <div className="stack" style={{ gap: 8 }}>
+                {messages.map((m) => (
+                  <div key={m.id} className="small">
+                    <div className="muted">
+                      {dateTime(m.created_at, tz)} · {m.channel.toUpperCase()} · {m.recipe_key ? recipeByKey(m.recipe_key)?.name : 'One-off'} ·{' '}
+                      <span className={`badge ${m.status === 'rejected' ? 'grey' : ''}`}>{MSG_STATUS[m.status] ?? m.status}</span>
+                    </div>
+                    <div style={{ whiteSpace: 'pre-wrap' }}>{m.body}</div>
+                  </div>
+                ))}
+              </div>
             )}
           </div>
 

@@ -14,6 +14,8 @@ import { hashPassword } from '../src/lib/crypto';
 import { normalizeAuPhone } from '../src/lib/phone';
 import { zonedTimeToUtc, utcToZonedParts } from '../src/lib/fresha/parse-utils';
 import { computeLifecycle } from '../src/lib/lifecycle';
+import { runAutomations } from '../src/lib/messaging/engine';
+import { RECIPES } from '../src/lib/messaging/recipes';
 import { loadEnv } from './env';
 
 loadEnv();
@@ -324,11 +326,34 @@ for (let i = 0; i < 25; i++) {
   await q(`UPDATE clients SET lifecycle_stage = 'first_booking', last_visit_at = $2 WHERE id = $1`, [c.id, startsAt]);
 }
 
+// Automations: everything Fresha doesn't already send is on, in approval mode.
+await asClinic(hbot);
+await q(`UPDATE clinics SET brand = brand || '{"booking_url": "https://example.com/book/hyperbaric-demo"}' WHERE id = $1`, [hbot]);
+for (const r of RECIPES) {
+  await q(`INSERT INTO automations (clinic_id, recipe_key, enabled, approval_mode) VALUES ($1, $2, $3, true)`, [hbot, r.key, !r.freshaSendsThis]);
+}
+
 await q(`INSERT INTO feedback (clinic_id, user_id, page, message) VALUES ($1, $2, '/dashboard', 'Demo: would love the Monday summary emailed to me.')`, [hbot, hbotOwner]);
 await q('COMMIT');
 await client.end();
 
-console.log(`Seeded demo data (${bookingCount} bookings for the hyperbaric demo clinic).
+// Draft today's automated messages the way the app does: as crm_app, inside the clinic.
+let drafted = 0;
+if (process.env.DATABASE_URL) {
+  const app = new pg.Client({ connectionString: process.env.DATABASE_URL });
+  await app.connect();
+  await app.query('BEGIN');
+  await app.query("SELECT set_config('app.clinic_id', $1, true)", [hbot]);
+  const r = await runAutomations({
+    query: async (sql, params) => (await app.query(sql, params)).rows,
+    one: async (sql, params) => (await app.query(sql, params)).rows[0] ?? null,
+  }, hbot);
+  await app.query('COMMIT');
+  await app.end();
+  drafted = r.drafted;
+}
+
+console.log(`Seeded demo data (${bookingCount} bookings for the hyperbaric demo clinic, ${drafted} messages waiting for approval).
 
 Sign in at /login with password "${DEMO_PASSWORD}":
   owner@hbot.demo        Owner, Hyperbaric O2 Health (Demo)   (2FA set-up required on first sign-in)

@@ -28,6 +28,11 @@ export type AuditAction =
   | 'support.revoked'
   | 'support.session_started'
   | 'support.session_ended'
+  | 'automation.changed'
+  | 'automation.run'
+  | 'message.approved'
+  | 'message.rejected'
+  | 'clinic.settings_changed'
   | 'export.run';
 
 /**

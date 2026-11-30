@@ -59,6 +59,7 @@ All demo people are invented. Emails use `example.com`; mobiles use ACMA's 0491 
 - **Clients**: list, search, detail, create, edit. Duplicate detection on mobile and email. Lifecycle stage (Lead → First booking → Active → Lapsed → Lost) computed from bookings. Marketing consent per channel with the wording captured. The notes field warns on clinical wording.
 - **Lead pipeline** (`/pipeline`): board with the default stages; move, mark lost, reopen. New online bookers land in "Booked first session" automatically.
 - **Owner dashboard**: utilisation vs the 75% gate (chamber-hours booked ÷ open hours × chambers), this week vs last week vs 8 weeks ago, 9-week trend, lead→first booking and first visit→pack conversion, leads by source, lifecycle counts, won-back clients, packs and credits, referrals per partner. Revenue only for roles allowed to see it.
+- **Automations and messages** (`/automations`, `/messages`): the 10 recipes from the spec (enquiry reply, lead follow-up, booking confirmation, reminder, post-session, review request, first visit to pack, pack low, pack expiring, win-back). Each checks consent per channel and purpose, moves sends out of 8 pm–8 am clinic time, caps marketing at one per person per 7 days, adds the clinic name and "Reply STOP" to marketing, falls back to email when there's no mobile, and holds wording with health claims for review. Every run is idempotent (one run per client per trigger). Recipes Fresha already sends start off for Fresha clinics. Approval mode is the default: drafts wait in `/messages`, approval re-checks the trigger, and the client record shows the history. **Nothing is sent yet**: approved messages wait in an outbox until an SMS/email provider is connected. A scheduler can call `POST /api/cron/automations` with `CRON_SECRET`; owners also have "Check now".
 - **Fresha CSV importer** (`/import`): client list and appointments list exports. Columns are matched by name with aliases, so report-version differences don't break it. Only contact/booking fields are kept; Notes, Gender and every other column are dropped and listed back to the user. Re-imports are idempotent (bookings are keyed on Fresha's ref).
 - **Fresha booking-email parser**: Fresha emails chosen addresses on online book / reschedule / cancel. Each clinic gets a private inbound address; `POST /api/inbound/fresha/<token>` takes raw MIME or `{subject, text, html}`. There is also a paste-to-test box on the import page.
 
@@ -96,7 +97,7 @@ tests/                unit + database tests, Fresha fixtures
 
 ## What's next
 
-1. Templates, consent-checked SMS/email sending (AU provider + SES Sydney) and the 10 automation recipes in approval mode, without duplicating Fresha's own messages. Invite emails move from copy-the-link to sent-by-the-CRM here.
+1. Connect sending: an AU SMS provider and SES Sydney, delivery status, two-way SMS inbox with STOP handling, one-off messages from the client page, and invite emails sent by the CRM.
 2. Website plug-in (enquiry form + booking button) feeding the pipeline.
 3. Session pages and the review flow with the AHPRA filter.
 4. Today screen (to-do inbox) and the AI assistant panel (Claude via Bedrock Sydney).
