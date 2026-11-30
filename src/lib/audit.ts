@@ -38,6 +38,7 @@ export type AuditAction =
   | 'review.published'
   | 'review.unpublished'
   | 'review.deleted'
+  | 'session_page.changed'
   | 'clinic.settings_changed'
   | 'export.run';
 

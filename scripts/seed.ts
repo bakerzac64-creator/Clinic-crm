@@ -379,6 +379,24 @@ await q(`UPDATE clinics SET brand = brand || '{"google_review_url": "https://exa
   await saveExcerpt(sdb, flagged, hbotOwner, 'Easy booking and a warm welcome.');
 }
 
+// Session page for the demo clinic: the default "what to expect" page for every service.
+await q(`INSERT INTO session_pages (clinic_id, title, slug, content, published, is_default, compliance_status) VALUES ($1, $2, 'first-session', $3, true, true, 'pass')`, [hbot,
+  'Your hyperbaric session', { text: `## Before you arrive
+Please arrive 10 minutes early so we can get you settled in.
+- Wear comfortable cotton clothing
+- Leave jewellery, watches and phones in the locker
+- Skip lotions, perfume and hair products on the day
+- Bring a water bottle and something to read or listen to
+
+## During your session
+Your ears will feel the pressure change, a bit like taking off in a plane. We'll show you how to clear them, and you can ask us to pause at any time.
+
+## After your session
+Take it easy for the rest of the day and keep drinking water.
+
+## Getting here
+Free parking out the front. Let us know if you're running late.` }]);
+
 // Website form snippet for the demo clinic.
 await q(`INSERT INTO web_widgets (clinic_id, type, settings) VALUES ($1, 'form', $2)`, [hbot, {
   heading: 'Book your first session', intro: 'Questions first? Leave your details and we’ll call you back the same day.', show_reviews: true,

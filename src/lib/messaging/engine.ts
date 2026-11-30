@@ -17,6 +17,7 @@ import {
   checkSend, complianceFlags, outsideQuietHours, renderTemplate, withMarketingFooter, SKIP_LABELS,
   type ConsentState, type MergeData,
 } from './rules';
+import { sessionTokenForBooking, sessionUrl } from '../session-pages/store';
 import { effectiveRecipe, recipeByKey, type AutomationSettings, type RecipeKey } from './recipes';
 
 export const LOOKBACK_HOURS = 72;
@@ -110,6 +111,9 @@ function candidateSql(key: RecipeKey, delay: number, isLast: boolean): string {
 export function reviewUrl(token: string): string {
   return `${(process.env.APP_BASE_URL ?? '').replace(/\/$/, '')}/r/${token}`;
 }
+
+/** Recipes that add the session page link (when there is one). */
+const SESSION_LINK_RECIPES: RecipeKey[] = ['booking_confirmation', 'reminder'];
 
 const BOOKING_RECIPES: RecipeKey[] = ['booking_confirmation', 'reminder', 'post_session', 'review_request', 'first_visit_to_pack', 'win_back'];
 
@@ -208,13 +212,20 @@ export async function runAutomations(db: Db, clinicId: string, now = new Date())
           );
           reviewLink = reviewUrl(rr!.token);
         }
+        // Booking messages carry the personal "what to expect" link when the service has a page.
+        let sessionLink: string | null = null;
+        if (c.booking_id && SESSION_LINK_RECIPES.includes(r.key)) {
+          const token = await sessionTokenForBooking(db, clinicId, c.booking_id);
+          if (token) sessionLink = sessionUrl(token);
+        }
         const data: MergeData = {
           first_name: client!.first_name, clinic_name: clinic.name, service: c.service,
           booking_time: fmtWhen(c.starts_at, clinic.timezone), pack_credits: c.pack_credits,
           pack_expiry: c.pack_expiry ? new Intl.DateTimeFormat('en-AU', { timeZone: clinic.timezone, day: 'numeric', month: 'short' }).format(new Date(c.pack_expiry)) : null,
-          booking_link: clinic.booking_url, review_link: reviewLink,
+          booking_link: clinic.booking_url, review_link: reviewLink, session_link: sessionLink,
         };
         let body = renderTemplate(r.body, data);
+        if (sessionLink && !r.body.includes('{session_link}')) body += ` What to expect: ${sessionLink}`;
         if (r.purpose === 'marketing') body = withMarketingFooter(body, channel, clinic.name);
         const flags = complianceFlags(body);
         const needsApproval = a.approval_mode || flags.length > 0;

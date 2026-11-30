@@ -100,7 +100,7 @@ export default async function AutomationsPage() {
                       <label htmlFor={`body-${base.key}`}>Message ({base.channel === 'sms' ? `SMS, about ${smsSegments(r.body)} part${smsSegments(r.body) > 1 ? 's' : ''}` : 'email'})</label>
                       <textarea id={`body-${base.key}`} name="body" rows={3} defaultValue={r.body} />
                       <div className="small muted">
-                        Fill-ins: {'{first_name}'} {'{clinic_name}'} {'{service}'} {'{booking_time}'} {'{pack_credits}'} {'{pack_expiry}'} {'{booking_link}'} {'{review_link}'}.
+                        Fill-ins: {'{first_name}'} {'{clinic_name}'} {'{service}'} {'{booking_time}'} {'{pack_credits}'} {'{pack_expiry}'} {'{booking_link}'} {'{review_link}'} {'{session_link}'}.
                         {base.purpose === 'marketing' && ' Your clinic name and “Reply STOP to opt out” are added if missing.'}
                       </div>
                     </div>
