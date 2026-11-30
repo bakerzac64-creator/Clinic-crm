@@ -106,6 +106,11 @@ function candidateSql(key: RecipeKey, delay: number, isLast: boolean): string {
   }
 }
 
+/** Public link for a review request. */
+export function reviewUrl(token: string): string {
+  return `${(process.env.APP_BASE_URL ?? '').replace(/\/$/, '')}/r/${token}`;
+}
+
 const BOOKING_RECIPES: RecipeKey[] = ['booking_confirmation', 'reminder', 'post_session', 'review_request', 'first_visit_to_pack', 'win_back'];
 
 export interface RunSummary {
@@ -194,11 +199,20 @@ export async function runAutomations(db: Db, clinicId: string, now = new Date())
           continue;
         }
 
+        // Review requests get their own link: a page with the Google button and a private note.
+        let reviewLink: string | null = null;
+        if (r.key === 'review_request') {
+          const rr = await db.one<{ token: string }>(
+            `INSERT INTO review_requests (clinic_id, client_id, booking_id) VALUES ($1, $2, $3) RETURNING token`,
+            [clinicId, c.client_id, c.booking_id],
+          );
+          reviewLink = reviewUrl(rr!.token);
+        }
         const data: MergeData = {
           first_name: client!.first_name, clinic_name: clinic.name, service: c.service,
           booking_time: fmtWhen(c.starts_at, clinic.timezone), pack_credits: c.pack_credits,
           pack_expiry: c.pack_expiry ? new Intl.DateTimeFormat('en-AU', { timeZone: clinic.timezone, day: 'numeric', month: 'short' }).format(new Date(c.pack_expiry)) : null,
-          booking_link: clinic.booking_url, review_link: clinic.booking_url,
+          booking_link: clinic.booking_url, review_link: reviewLink,
         };
         let body = renderTemplate(r.body, data);
         if (r.purpose === 'marketing') body = withMarketingFooter(body, channel, clinic.name);

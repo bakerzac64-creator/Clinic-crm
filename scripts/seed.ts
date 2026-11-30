@@ -16,6 +16,8 @@ import { zonedTimeToUtc, utcToZonedParts } from '../src/lib/fresha/parse-utils';
 import { computeLifecycle } from '../src/lib/lifecycle';
 import { runAutomations } from '../src/lib/messaging/engine';
 import { RECIPES } from '../src/lib/messaging/recipes';
+import { addReview, saveExcerpt, saveFeedback, setPublished } from '../src/lib/reviews/store';
+import type { Db } from '../src/lib/db';
 import { loadEnv } from './env';
 
 loadEnv();
@@ -331,6 +333,50 @@ await asClinic(hbot);
 await q(`UPDATE clinics SET brand = brand || '{"booking_url": "https://example.com/book/hyperbaric-demo"}' WHERE id = $1`, [hbot]);
 for (const r of RECIPES) {
   await q(`INSERT INTO automations (clinic_id, recipe_key, enabled, approval_mode) VALUES ($1, $2, $3, true)`, [hbot, r.key, !r.freshaSendsThis]);
+}
+
+// Reviews: a few review pages already answered, and testimonials to check (all fake).
+await q(`UPDATE clinics SET brand = brand || '{"google_review_url": "https://example.com/google-review/hyperbaric-demo"}' WHERE id = $1`, [hbot]);
+{
+  const sdb: Db = { query: (sql, p) => q(sql, p), one: async (sql, p) => (await q(sql, p))[0] ?? null } as Db;
+  const past = await q<{ client_id: string }>(
+    `SELECT client_id FROM bookings WHERE clinic_id = $1 AND status = 'completed' GROUP BY client_id ORDER BY min(starts_at) LIMIT 8`, [hbot],
+  );
+  const answers: ({ rating: number | null; text: string; consent: boolean } | 'google' | null)[] = [
+    { rating: 5, text: 'Lovely staff and the rooms were spotless. Booking online was easy.', consent: true },
+    { rating: 5, text: 'My knee pain is so much better after ten sessions. The team were so welcoming!', consent: true },
+    { rating: 2, text: 'Had to wait 20 minutes past my booking time.', consent: false },
+    { rating: 4, text: '', consent: false },
+    'google', 'google', null, null,
+  ];
+  for (const [i, { client_id }] of past.entries()) {
+    const when = new Date(now.getTime() - (40 - i * 4) * DAY);
+    const a = answers[i];
+    const [rr] = await q<{ id: string }>(
+      `INSERT INTO review_requests (clinic_id, client_id, created_at, sent_at, opened_at, google_clicked_at)
+       VALUES ($1, $2, $3, $3, $4, $5) RETURNING id`,
+      [hbot, client_id, when, a ? new Date(when.getTime() + 3600e3) : null, a === 'google' ? new Date(when.getTime() + 3700e3) : null],
+    );
+    if (a && a !== 'google') {
+      await saveFeedback(sdb, hbot, rr.id, a);
+      const at = new Date(when.getTime() + 2 * 3600e3);
+      await q(`UPDATE review_requests SET feedback_at = $2 WHERE id = $1`, [rr.id, at]);
+      await q(`UPDATE reviews SET created_at = $2 WHERE review_request_id = $1`, [rr.id, at]);
+      await q(`UPDATE tasks SET created_at = $2, due_at = $3 WHERE client_id = $1 AND title LIKE '%about their feedback%'`, [client_id, at, new Date(at.getTime() + DAY)]);
+    }
+  }
+  const praised = await q<{ id: string }>(`SELECT id FROM reviews WHERE clinic_id = $1 AND ahpra_status = 'pass'`, [hbot]);
+  for (const r of praised) await setPublished(sdb, r.id, hbotOwner, true);
+  const g = await addReview(sdb, hbot, hbotOwner, {
+    source: 'google', authorName: 'Jordan P.', rating: 5, consent: true,
+    text: 'Friendly, professional and always on time. Free parking out the front too.',
+  });
+  await setPublished(sdb, g, hbotOwner, true);
+  const flagged = await addReview(sdb, hbot, hbotOwner, {
+    source: 'google', authorName: 'Riley M.', rating: 5, consent: true,
+    text: 'Nothing else worked for my back until I came here. Best treatment in Brisbane. Easy booking and a warm welcome.',
+  });
+  await saveExcerpt(sdb, flagged, hbotOwner, 'Easy booking and a warm welcome.');
 }
 
 await q(`INSERT INTO feedback (clinic_id, user_id, page, message) VALUES ($1, $2, '/dashboard', 'Demo: would love the Monday summary emailed to me.')`, [hbot, hbotOwner]);
