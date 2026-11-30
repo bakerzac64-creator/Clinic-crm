@@ -56,10 +56,16 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
        WHERE m.client_id = $1 ORDER BY m.created_at DESC LIMIT 20`,
       [id],
     );
-    return { client, bookings, packs, leads, consents, partners, messages };
+    const enquiries = await db.query<{ id: string; created_at: Date; interest: string | null; message: string | null; removed: boolean; page_url: string | null; utm_source: string | null }>(
+      `SELECT id, created_at, payload->>'interest' AS interest, payload->>'message' AS message,
+              coalesce((payload->>'message_removed')::boolean, false) AS removed, page_url, utm->>'utm_source' AS utm_source
+       FROM form_submissions WHERE client_id = $1 ORDER BY created_at DESC LIMIT 10`,
+      [id],
+    );
+    return { client, bookings, packs, leads, consents, partners, messages, enquiries };
   });
   if (!data) notFound();
-  const { client: c, bookings, packs, leads, consents, partners, messages } = data;
+  const { client: c, bookings, packs, leads, consents, partners, messages, enquiries } = data;
   const MSG_STATUS: Record<string, string> = {
     pending_approval: 'Waiting for approval', queued: 'Approved, waiting to send', rejected: 'Not sent',
     sent: 'Sent', delivered: 'Delivered', failed: 'Failed', received: 'Reply',
@@ -169,6 +175,24 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
               </table>
             )}
           </div>
+
+          {enquiries.length > 0 && (
+            <div className="card">
+              <h3>Website enquiries</h3>
+              <div className="stack" style={{ gap: 10 }}>
+                {enquiries.map((e) => (
+                  <div key={e.id} className="small">
+                    <div className="muted">
+                      {dateTime(e.created_at, tz)}{e.interest ? ` · ${e.interest}` : ''}{e.utm_source ? ` · from ${e.utm_source}` : ''}
+                    </div>
+                    {e.message
+                      ? <div style={{ whiteSpace: 'pre-wrap', overflowWrap: 'anywhere' }}>“{e.message}”</div>
+                      : <div className="muted">{e.removed ? 'Their message looked like health details, so it wasn’t saved.' : 'No message.'}</div>}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           <div className="card">
             <h3>Pipeline</h3>

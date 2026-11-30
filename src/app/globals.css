@@ -125,6 +125,13 @@ button.small, .btn.small { padding: 4px 9px; font-size: 13px; }
 .lead-card { border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; margin-bottom: 8px; background: var(--bg); }
 .lead-card .name { font-weight: 600; }
 .lead-card form { display: inline; }
+.lead-contact { display: flex; flex-direction: column; margin-top: 4px; overflow-wrap: anywhere; }
+.lead-note { margin-top: 4px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.lead-note summary { cursor: pointer; list-style: none; }
+.lead-note summary::-webkit-details-marker { display: none; }
+.lead-note .when-open, .lead-note[open] .when-closed { display: none; }
+.lead-note[open] .when-open { display: inline; }
+.lead-note p { margin: 0; }
 
 /* Bars */
 .bar-row { display: grid; grid-template-columns: 130px 1fr 40px; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px; }
