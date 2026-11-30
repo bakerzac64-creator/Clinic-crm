@@ -102,8 +102,8 @@ tests/                unit + database tests, Fresha fixtures
 
 1. Connect sending: an AU SMS provider and SES Sydney, delivery status, two-way SMS inbox with STOP handling, one-off messages from the client page, and invite emails sent by the CRM.
 2. Session pages.
-4. Today screen (to-do inbox) and the AI assistant panel (Claude via Bedrock Sydney).
-5. Cliniko adapter (real API) behind the same import interface.
-6. **Fund-ready receipts (optional per clinic)** so clients can claim private health rebates themselves in their fund's app: a provider number and registration type per practitioner, a health fund item code per service, and receipts that show the provider's name and number, item code, date and amount paid. Off by default. Hyperbaric O2 Health won't use it (no registered practitioners), but clinics with physio or remedial massage staff would. No HICAPS/Tyro integration yet.
+3. Today screen (to-do inbox) and the AI assistant panel (Claude via Bedrock Sydney).
+4. Cliniko adapter (real API) behind the same import interface.
+5. **Fund-ready receipts (optional per clinic)** so clients can claim private health rebates themselves in their fund's app: a provider number and registration type per practitioner, a health fund item code per service, and receipts that show the provider's name and number, item code, date and amount paid. Off by default. Hyperbaric O2 Health won't use it (no registered practitioners), but clinics with physio or remedial massage staff would. No HICAPS/Tyro integration yet.
 
 Before the pilot: run one real Fresha online-booking notification email through the email reader (the client and appointments CSV formats were checked against real exports on 30 Nov 2026).
