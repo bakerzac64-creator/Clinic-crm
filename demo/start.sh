@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Starts a private Postgres, loads the fake demo clinics, then the app.
 set -euo pipefail
+cd "$(dirname "$0")/.."
 PGBIN=$(ls -d /usr/lib/postgresql/*/bin | tail -1)
 DATA=/tmp/pgdata
 PGPORT="${PGPORT:-5432}"
@@ -16,8 +17,8 @@ export APP_ENCRYPTION_KEY="${APP_ENCRYPTION_KEY:-$(head -c 32 /dev/urandom | bas
 export APP_BASE_URL="${APP_BASE_URL:-${RENDER_EXTERNAL_URL:-http://localhost:10000}}"
 export INBOUND_EMAIL_DOMAIN="${INBOUND_EMAIL_DOMAIN:-demo.invalid}"
 
-npm run -s db:migrate
-npm run -s db:seed >/dev/null
+./node_modules/.bin/tsx scripts/migrate.ts
+./node_modules/.bin/tsx scripts/seed.ts >/dev/null
 echo "Demo data loaded. Starting the app on port ${PORT}."
 export HOSTNAME=0.0.0.0
 exec node .next/standalone/server.js
