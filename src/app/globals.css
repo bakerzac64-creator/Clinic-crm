@@ -129,3 +129,16 @@ button.small, .btn.small { padding: 4px 9px; font-size: 13px; }
 /* Bars */
 .bar-row { display: grid; grid-template-columns: 130px 1fr 40px; gap: 8px; align-items: center; font-size: 13px; margin-bottom: 6px; }
 .bar { height: 10px; background: var(--accent); border-radius: 3px; }
+
+/* Website widget (shown inside an iframe on the clinic's own site). Always light, transparent around it. */
+html:has(.widget), html:has(.widget) body { background: transparent; }
+.widget {
+  --bg: #ffffff; --panel: #ffffff; --ink: #1d2422; --muted: #5d6763; --line: #e2e6e3;
+  --accent: #1f6f5c; --accent-ink: #ffffff; --accent-soft: #e4f1ec;
+  --warn: #9a5b00; --warn-soft: #fff4e0; --danger: #a12d2d; --danger-soft: #fbe9e9;
+  color-scheme: light; color: var(--ink); background: var(--panel);
+  border: 1px solid var(--line); border-radius: var(--radius); padding: 18px; max-width: 560px; position: relative;
+}
+.quote { margin: 0; padding: 10px 12px; border-left: 3px solid var(--accent-soft); }
+.quote blockquote { margin: 0 0 4px; }
+.snippet { background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 10px; font-size: 12px; white-space: pre-wrap; word-break: break-all; user-select: all; }

@@ -379,6 +379,11 @@ await q(`UPDATE clinics SET brand = brand || '{"google_review_url": "https://exa
   await saveExcerpt(sdb, flagged, hbotOwner, 'Easy booking and a warm welcome.');
 }
 
+// Website form snippet for the demo clinic.
+await q(`INSERT INTO web_widgets (clinic_id, type, settings) VALUES ($1, 'form', $2)`, [hbot, {
+  heading: 'Book your first session', intro: 'Questions first? Leave your details and we’ll call you back the same day.', show_reviews: true,
+}]);
+
 await q(`INSERT INTO feedback (clinic_id, user_id, page, message) VALUES ($1, $2, '/dashboard', 'Demo: would love the Monday summary emailed to me.')`, [hbot, hbotOwner]);
 await q('COMMIT');
 await client.end();
