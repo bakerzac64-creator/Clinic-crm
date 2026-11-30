@@ -112,6 +112,33 @@ describe('Fresha appointments CSV', () => {
   });
 });
 
+describe('Fresha exports as downloaded on 30 Nov 2026 (fake rows, real headers)', () => {
+  it('reads the full client list export and drops everything but contact fields', () => {
+    const r = parseFreshaClientsCsv(fx('fresha-clients-2026-export.csv'), BNE);
+    expect(r.missingColumns).toEqual([]);
+    expect(r.errors).toEqual([]);
+    expect(r.ignoredColumns).toEqual(expect.arrayContaining(['Blocked', 'Block Reason', 'Gender', 'Address', 'Staff alert', 'Tags', 'Post Code']));
+    expect(r.rows[0]).toMatchObject({
+      externalId: '900000001', firstName: 'Alex', lastName: 'Testcase', phoneE164: '+61491570101',
+      email: 'alex.testcase@example.com', dob: '1980-05-14', source: null, marketingEmail: true, marketingSms: false,
+    });
+    expect(r.rows[1]).toMatchObject({ phoneE164: '+61491570102', dob: null, source: 'Walk-In', marketingEmail: false, marketingSms: true });
+    expect(r.rows[2]).toMatchObject({ firstName: 'Casey', lastName: null, email: 'casey@example.com' });
+  });
+  it('reads the appointments list export', () => {
+    const r = parseFreshaAppointmentsCsv(fx('fresha-appointments-2026-export.csv'), BNE);
+    expect(r.missingColumns).toEqual([]);
+    expect(r.errors).toEqual([]);
+    expect(r.rows.map((x) => [x.ref, x.status, x.resource, x.durationMin, x.priceCents])).toEqual([
+      ['1A2B3C4D', 'booked', 'Chamber 1', 55, 10500],
+      ['5E6F7A8B', 'completed', 'Chamber 2', 60, 5500],
+      ['9C0D1E2F', 'no_show', 'Chamber 2', 30, 0],
+    ]);
+    expect(r.rows[0].startsAt.toISOString()).toBe('2026-12-01T23:00:00.000Z');
+    expect(r.rows[2].startsAt.toISOString()).toBe('2026-11-26T03:30:00.000Z');
+  });
+});
+
 describe('Fresha booking notification emails', () => {
   it('reads a new online booking (label on one line, value on the next)', () => {
     const text = fx('email-new-booking.txt');

@@ -173,7 +173,8 @@ export function parseFreshaClientsCsv(text: string, tz: string): ParseResult<Cli
       email,
       dob: dobDate ? dobDate.toISOString().slice(0, 10) : null,
       addedAt: cell(r, map.addedAt) ? parseLocalDateTime(cell(r, map.addedAt), null, tz) : null,
-      source: cell(r, map.source) || null,
+      // "Imported" is Fresha's label for clients brought in from an old system, not a real source.
+      source: /^imported$/i.test(cell(r, map.source)) ? null : cell(r, map.source) || null,
       marketingEmail: hasValue(mEmail) ? truthy(mEmail) : hasValue(generic) ? truthy(generic) : null,
       marketingSms: hasValue(mSms) ? truthy(mSms) : hasValue(generic) ? truthy(generic) : null,
     });
@@ -208,7 +209,8 @@ export interface AppointmentRow {
  * the resource name so it lines up with the CRM's resources.
  */
 export function resourceName(resource: string, teamMember: string): string | null {
-  const raw = resource || (/\b(chamber|room|pod|tank|bed)\b/i.test(teamMember) ? teamMember : '');
+  const res = /^(no resource|none|-)$/i.test(resource.trim()) ? '' : resource;
+  const raw = res || (/\b(chamber|room|pod|tank|bed)\b/i.test(teamMember) ? teamMember : '');
   if (!raw) return null;
   const m = raw.match(/\b(chamber|room|pod|tank|bed)\s*(\d+)\b/i);
   return m ? `${m[1][0].toUpperCase()}${m[1].slice(1).toLowerCase()} ${m[2]}` : raw;

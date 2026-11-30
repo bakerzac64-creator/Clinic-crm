@@ -1,0 +1,4 @@
+Client ID,First Name,Last Name,Full Name,Blocked,Block Reason,Gender,Mobile Number,Telephone,Email,Accepts Marketing,Accepts SMS Marketing,Address,Apartement Suite,Area,City,State,Post Code,Date of Birth,Added,Staff alert,Referral Source,Tags
+900000001,Alex,Testcase,Alex Testcase,No,,Female,61 491 570 101,,alex.testcase@example.com,Yes,No,1 Sample St,,Sampleton,Brisbane,QLD,4000,1980-05-14,2024-03-02,Fake alert text,Imported,
+900000002,Blair,Fixture,Blair Fixture,No,,,61 491 570 102,61755501234,,No,Yes,,,,,,,05-14,2026-11-20,,Walk-In,
+900000003,Casey,,Casey,Yes,Fake reason,,,,casey@example.com,Yes,Yes,,,,,,,,2026-11-28,,Direct Link,
