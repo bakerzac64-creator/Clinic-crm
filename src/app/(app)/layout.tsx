@@ -8,6 +8,7 @@ import { FeedbackButton } from './FeedbackButton';
 
 const NAV: { href: string; label: string; perm?: Permission }[] = [
   { href: '/dashboard', label: 'Dashboard', perm: 'dashboard.view' },
+  { href: '/calendar', label: 'Calendar', perm: 'clients.read' },
   { href: '/clients', label: 'Clients', perm: 'clients.read' },
   { href: '/pipeline', label: 'Pipeline', perm: 'leads.read' },
   { href: '/messages', label: 'Messages', perm: 'automations.edit' },
