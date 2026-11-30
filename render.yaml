@@ -1,0 +1,11 @@
+# One-click throwaway demo on Render (fake data only, resets when it restarts).
+# Production is AWS Sydney; see docs/deploy-aws.md.
+services:
+  - type: web
+    name: clinic-crm-demo
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: ./demo/Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health

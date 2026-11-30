@@ -1,6 +1,7 @@
 import { logoutAction } from '../(auth)/actions';
 import { requirePlatformAdmin } from '@/lib/auth/session';
 import { withPlatform } from '@/lib/db';
+import { startSupportSessionAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +12,10 @@ export const dynamic = 'force-dynamic';
  */
 export default async function AdminPage() {
   const s = await requirePlatformAdmin();
-  const { clinics, feedback } = await withPlatform(async (db) => ({
+  const { clinics, feedback, grants } = await withPlatform(async (db) => ({
+    grants: await db.query<{ grant_id: string; clinic_id: string; clinic_name: string; scope: string; reason: string; granted_by_name: string; expires_at: Date }>(
+      'SELECT * FROM my_support_grants()',
+    ),
     clinics: await db.query<{
       clinic_id: string; name: string; plan: string; status: string; created_at: Date; staff_count: number;
       client_count: number; bookings_30d: number; leads_30d: number; last_import_at: Date | null;
@@ -20,7 +24,7 @@ export default async function AdminPage() {
     feedback: await db.query<{ id: string; clinic_name: string | null; page: string | null; message: string; status: string; created_at: Date }>(
       'SELECT * FROM platform_feedback_inbox()',
     ),
-  }));
+  }), s.user.id);
   const fmt = (d: Date | null) =>
     d ? new Intl.DateTimeFormat('en-AU', { timeZone: 'Australia/Brisbane', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' }).format(new Date(d)) : '—';
 
@@ -35,6 +39,34 @@ export default async function AdminPage() {
           <a href="/select-clinic" className="btn secondary">My clinics</a>
           <form action={logoutAction}><button className="secondary" type="submit">Sign out</button></form>
         </div>
+      </div>
+
+      <div className="card table-wrap" style={{ marginBottom: 14 }}>
+        <h3>Clinics that have let you in</h3>
+        {grants.length === 0 ? (
+          <p className="muted small">No clinic has given you support access right now. An owner grants it under Settings → Support access.</p>
+        ) : (
+          <table>
+            <thead><tr><th>Clinic</th><th>Can</th><th>Reason</th><th>Given by</th><th>Until</th><th /></tr></thead>
+            <tbody>
+              {grants.map((g) => (
+                <tr key={g.grant_id}>
+                  <td>{g.clinic_name}</td>
+                  <td>{g.scope === 'read' ? 'Look only' : 'Look and fix'}</td>
+                  <td className="small">{g.reason}</td>
+                  <td>{g.granted_by_name}</td>
+                  <td>{fmt(g.expires_at)}</td>
+                  <td>
+                    <form action={startSupportSessionAction}>
+                      <input type="hidden" name="clinic_id" value={g.clinic_id} />
+                      <button className="small" type="submit">Open clinic</button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        )}
       </div>
 
       <div className="card table-wrap" style={{ marginBottom: 14 }}>
@@ -84,7 +116,7 @@ export default async function AdminPage() {
         )}
       </div>
       <p className="small muted" style={{ marginTop: 12 }}>
-        Support access to a clinic’s data is only possible when the owner grants it (time-limited, logged). That flow arrives in a later slice; there is no standing access.
+        There is no standing access to clinic data. Support can only open a clinic while its owner’s time-limited grant is active, and every visit is in that clinic’s audit log.
       </p>
     </div>
   );

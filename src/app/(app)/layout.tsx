@@ -2,6 +2,8 @@ import { requireClinicUser } from '@/lib/auth/session';
 import { withAuthDb } from '@/lib/db';
 import { ROLE_LABELS, type Permission } from '@/lib/permissions';
 import { logoutAction } from '../(auth)/actions';
+import { endSupportSessionAction } from '../admin/actions';
+import { dateTime } from '@/lib/format';
 import { FeedbackButton } from './FeedbackButton';
 
 const NAV: { href: string; label: string; perm?: Permission }[] = [
@@ -33,9 +35,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           <div>
             {s.user.name}
             <br />
-            <span className="badge grey">{ROLE_LABELS[s.role]}</span>
+            <span className="badge grey">{s.role ? ROLE_LABELS[s.role] : 'Support'}</span>
           </div>
-          {(clinicCount?.n ?? 0) > 1 && <a href="/select-clinic">Switch clinic</a>}
+          {!s.support && (clinicCount?.n ?? 0) > 1 && <a href="/select-clinic">Switch clinic</a>}
           {s.user.is_platform_admin && <a href="/admin">Super-admin console</a>}
           <FeedbackButton />
           <form action={logoutAction}>
@@ -43,7 +45,20 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </form>
         </div>
       </aside>
-      <main className="main">{children}</main>
+      <main className="main">
+        {s.support && (
+          <div className="notice warn row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
+            <span>
+              Support access to {s.clinic.name} ({s.support.scope === 'read' ? 'read only' : 'read and fix'}), granted by the owner.
+              Ends {dateTime(s.support.expiresAt, s.clinic.timezone)}. Client phone numbers, emails and revenue stay hidden.
+            </span>
+            <form action={endSupportSessionAction}>
+              <button className="small secondary" type="submit">End support session</button>
+            </form>
+          </div>
+        )}
+        {children}
+      </main>
     </div>
   );
 }

@@ -17,6 +17,12 @@ import { MFA_REQUIRED_ROLES } from '@/lib/permissions';
 export type FormState = { error?: string } | undefined;
 
 const MAX_FAILED = 5;
+
+/** Only invite links may be passed through sign-in as a return address. */
+function safeNext(v: FormDataEntryValue | null): string | null {
+  const s = String(v ?? '');
+  return /^\/invite\/[A-Za-z0-9_-]{20,100}$/.test(s) ? s : null;
+}
 const LOCK_MINUTES = 15;
 
 type UserRow = {
@@ -80,7 +86,9 @@ export async function loginAction(_prev: FormState, form: FormData): Promise<For
   });
 
   // Go straight to the next step so the address bar matches the screen.
-  redirect(user.mfa_enabled ? '/login/2fa' : mustSetUpMfa ? '/setup-2fa' : '/');
+  const next = safeNext(form.get('next'));
+  if (user.mfa_enabled) redirect(next ? `/login/2fa?next=${next}` : '/login/2fa');
+  redirect(next ?? (mustSetUpMfa ? '/setup-2fa' : '/'));
 }
 
 export async function verify2faAction(_prev: FormState, form: FormData): Promise<FormState> {
@@ -105,7 +113,7 @@ export async function verify2faAction(_prev: FormState, form: FormData): Promise
     await db.query('UPDATE sessions SET mfa_passed = true WHERE id = $1', [s.sessionId]);
     await audit(db, { clinicId: null, userId: user.id, action: 'auth.login', detail: { stage: '2fa' }, ip });
   });
-  redirect('/');
+  redirect(safeNext(form.get('next')) ?? '/');
 }
 
 /** Confirms the pending authenticator secret and turns 2FA on. */

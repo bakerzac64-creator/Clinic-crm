@@ -64,3 +64,48 @@ export function can(role: Role, perm: Permission, overrides: Record<string, bool
 
 /** Two-factor is mandatory for these roles (and for platform admins). */
 export const MFA_REQUIRED_ROLES: Role[] = ['owner', 'manager'];
+
+export const PERMISSION_LABELS: Partial<Record<Permission, string>> = {
+  'revenue.view': 'See revenue',
+  'clients.contact_details': 'See client phone and email',
+  'import.run': 'Run Fresha imports',
+  'dashboard.view': 'See the dashboard',
+};
+
+/**
+ * Overrides to store for a member, given the permissions the owner ticked.
+ * Only differences from the role's defaults are kept, so a later change to a
+ * role's defaults still reaches people who were never customised.
+ */
+export function overridesFor(role: Role, ticked: Permission[]): Record<string, boolean> {
+  const base = new Set(MATRIX[role]);
+  const out: Record<string, boolean> = {};
+  for (const p of OVERRIDABLE) {
+    const want = ticked.includes(p);
+    if (want !== base.has(p)) out[p] = want;
+  }
+  return out;
+}
+
+export type SupportScope = 'read' | 'read_write';
+
+/**
+ * What support staff can do inside a clinic during an owner's grant. Never
+ * client phone/email, revenue, staff, settings or exports.
+ */
+export function supportPermissions(scope: SupportScope): Set<Permission> {
+  const read: Permission[] = ['clients.read', 'leads.read', 'dashboard.view', 'audit.view'];
+  const write: Permission[] = ['clients.write', 'leads.write', 'tasks.write', 'import.run'];
+  return new Set(scope === 'read_write' ? [...read, ...write] : read);
+}
+
+/** At least one active owner must remain. */
+export function wouldLeaveNoOwner(
+  members: { user_id: string; role: Role; status: string }[],
+  change: { userId: string; role?: Role; status?: string; removed?: boolean },
+): boolean {
+  const after = members
+    .filter((m) => !(change.removed && m.user_id === change.userId))
+    .map((m) => (m.user_id === change.userId ? { ...m, role: change.role ?? m.role, status: change.status ?? m.status } : m));
+  return !after.some((m) => m.role === 'owner' && m.status === 'active');
+}

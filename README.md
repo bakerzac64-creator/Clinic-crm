@@ -30,6 +30,10 @@ npm test                             # needs a freshly seeded DB for the RLS/imp
 
 With docker compose, set `DATABASE_ADMIN_URL=postgres://postgres:postgres@127.0.0.1:5432/clinic_crm`.
 
+### Throwaway online demo (Render)
+
+`render.yaml` + [`demo/`](demo) run the app and its own Postgres in one free Render container, loaded with the fake demo clinics on every start (so it resets when Render restarts or wakes it). Fake data only, hosted outside Australia: never import real client files into it. Deploy: https://render.com/deploy?repo=https://github.com/bakerzac64-creator/Clinic-crm
+
 ### Demo logins
 
 Password for all: `demo-pass-2026`
@@ -50,6 +54,8 @@ All demo people are invented. Emails use `example.com`; mobiles use ACMA's 0491 
 - **Staff logins with roles and 2FA**: individual logins, five roles (owner, manager, front desk, marketing, practitioner) with per-user toggles ([`src/lib/permissions.ts`](src/lib/permissions.ts)). 2FA is mandatory for owners, managers and super-admins. Lockout after 5 failed attempts, 12-hour idle timeout, owners can see and revoke sessions. People can belong to several clinics.
 - **Audit log**: append-only at the DB level (the app role has no UPDATE/DELETE). Sign-ins, failures, 2FA, imports, record and pipeline changes.
 - **Super-admin console** (`/admin`): runs as the `crm_platform` role, which has no grants on any client table. It can only call functions that return clinic metadata and counts. Plus the in-app feedback inbox.
+- **Staff invites** (`/settings/staff`, owners): invite by email with a role, get a one-time link (7 days; only its hash is stored). New people choose a name and password; people who already have a login sign in and come back to join. Owners change roles, flip the per-person switches (revenue, client phone/email, imports, dashboard), disable or remove people (signs them out of the clinic at once). The clinic always keeps one active owner, and nobody can change their own access.
+- **Owner-granted support access** (`/settings/support`): the owner picks a support person, "look only" or "look and fix", 1 hour to 7 days, and a reason; they can end it any time. The support person sees the grant in `/admin` and opens the clinic with a banner. Support never gets client phone/email, revenue, staff, settings or exports. "Look only" runs every query in a `READ ONLY` transaction, so the database refuses writes. Grants are capped at 7 days in the schema, and opening, leaving, granting and ending are all in the clinic's audit log.
 - **Clients**: list, search, detail, create, edit. Duplicate detection on mobile and email. Lifecycle stage (Lead → First booking → Active → Lapsed → Lost) computed from bookings. Marketing consent per channel with the wording captured. The notes field warns on clinical wording.
 - **Lead pipeline** (`/pipeline`): board with the default stages; move, mark lost, reopen. New online bookers land in "Booked first session" automatically.
 - **Owner dashboard**: utilisation vs the 75% gate (chamber-hours booked ÷ open hours × chambers), this week vs last week vs 8 weeks ago, 9-week trend, lead→first booking and first visit→pack conversion, leads by source, lifecycle counts, won-back clients, packs and credits, referrals per partner. Revenue only for roles allowed to see it.
@@ -86,13 +92,15 @@ tests/                unit + database tests, Fresha fixtures
 - Treat every record as health information (Privacy Act / APPs). Data, backups and logs stay in ap-southeast-2 (APP 8).
 - Contact and booking data only; importers drop everything else; notes warn on clinical words.
 - Marketing consent is stored per channel with the wording shown; transactional and marketing are separate purposes (Spam Act).
-- No standing support access; owner-granted, time-limited support access is modelled (`support_grants`) but not built yet.
+- No standing support access: support can only enter a clinic during an owner's time-limited grant, without contact details or revenue.
 
 ## What's next
 
-1. Staff invites, per-user permission toggles and owner-granted support access.
-2. Templates, consent-checked SMS/email sending (AU provider + SES Sydney) and the 10 automation recipes in approval mode, without duplicating Fresha's own messages.
-3. Website plug-in (enquiry form + booking button) feeding the pipeline.
-4. Session pages and the review flow with the AHPRA filter.
-5. Today screen (to-do inbox) and the AI assistant panel (Claude via Bedrock Sydney).
-6. Cliniko adapter (real API) behind the same import interface.
+1. Templates, consent-checked SMS/email sending (AU provider + SES Sydney) and the 10 automation recipes in approval mode, without duplicating Fresha's own messages. Invite emails move from copy-the-link to sent-by-the-CRM here.
+2. Website plug-in (enquiry form + booking button) feeding the pipeline.
+3. Session pages and the review flow with the AHPRA filter.
+4. Today screen (to-do inbox) and the AI assistant panel (Claude via Bedrock Sydney).
+5. Cliniko adapter (real API) behind the same import interface.
+6. **Fund-ready receipts (optional per clinic)** so clients can claim private health rebates themselves in their fund's app: a provider number and registration type per practitioner, a health fund item code per service, and receipts that show the provider's name and number, item code, date and amount paid. Off by default. Hyperbaric O2 Health won't use it (no registered practitioners), but clinics with physio or remedial massage staff would. No HICAPS/Tyro integration yet.
+
+Before the pilot: run one real Fresha online-booking notification email through the email reader (the client and appointments CSV formats were checked against real exports on 30 Nov 2026).

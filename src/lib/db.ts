@@ -39,6 +39,8 @@ function wrap(c: pg.PoolClient): Db {
 export interface TenantContext {
   clinicId: string | null;
   userId: string | null;
+  /** Read-only support access: the database itself refuses any write. */
+  readOnly?: boolean;
 }
 
 async function inTransaction<T>(setup: (c: pg.PoolClient) => Promise<unknown>, fn: (db: Db) => Promise<T>): Promise<T> {
@@ -58,14 +60,13 @@ async function inTransaction<T>(setup: (c: pg.PoolClient) => Promise<unknown>, f
 }
 
 export function withTenant<T>(ctx: TenantContext, fn: (db: Db) => Promise<T>): Promise<T> {
-  return inTransaction(
-    (c) =>
-      c.query("SELECT set_config('app.clinic_id', $1, true), set_config('app.user_id', $2, true)", [
-        ctx.clinicId ?? '',
-        ctx.userId ?? '',
-      ]),
-    fn,
-  );
+  return inTransaction(async (c) => {
+    if (ctx.readOnly) await c.query('SET TRANSACTION READ ONLY');
+    await c.query("SELECT set_config('app.clinic_id', $1, true), set_config('app.user_id', $2, true)", [
+      ctx.clinicId ?? '',
+      ctx.userId ?? '',
+    ]);
+  }, fn);
 }
 
 /** No clinic context: only users/sessions and the caller's own memberships are reachable. */
@@ -74,6 +75,9 @@ export function withAuthDb<T>(userId: string | null, fn: (db: Db) => Promise<T>)
 }
 
 /** Super-admin console. Runs as crm_platform, which can read no client tables at all. */
-export function withPlatform<T>(fn: (db: Db) => Promise<T>): Promise<T> {
-  return inTransaction((c) => c.query('SET LOCAL ROLE crm_platform'), fn);
+export function withPlatform<T>(fn: (db: Db) => Promise<T>, userId: string | null = null): Promise<T> {
+  return inTransaction(async (c) => {
+    await c.query("SELECT set_config('app.user_id', $1, true)", [userId ?? '']);
+    await c.query('SET LOCAL ROLE crm_platform');
+  }, fn);
 }

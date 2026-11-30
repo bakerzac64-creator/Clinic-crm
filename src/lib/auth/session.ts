@@ -3,7 +3,7 @@ import { cookies, headers } from 'next/headers';
 import { redirect } from 'next/navigation';
 import { randomToken, sha256 } from '../crypto';
 import { withAuthDb, withTenant, type Db } from '../db';
-import { MFA_REQUIRED_ROLES, permissionsFor, type Permission, type Role } from '../permissions';
+import { MFA_REQUIRED_ROLES, permissionsFor, supportPermissions, type Permission, type Role, type SupportScope } from '../permissions';
 
 export const SESSION_COOKIE = 'crm_session';
 /** Sessions expire after 12 hours of inactivity (spec). */
@@ -24,6 +24,8 @@ export interface SessionState {
   clinic: { id: string; name: string; timezone: string } | null;
   role: Role | null;
   permissions: Set<Permission>;
+  /** Set when a platform admin is inside a clinic under an owner's support grant. */
+  support: { grantId: string; scope: SupportScope; expiresAt: Date } | null;
 }
 
 export async function requestMeta() {
@@ -93,6 +95,7 @@ export async function getSession(): Promise<SessionState | null> {
   let clinic: SessionState['clinic'] = null;
   let role: Role | null = null;
   let permissions = new Set<Permission>();
+  let support: SessionState['support'] = null;
 
   if (row.active_clinic_id) {
     const m = await withTenant({ clinicId: row.active_clinic_id, userId: row.id }, (db) =>
@@ -107,10 +110,27 @@ export async function getSession(): Promise<SessionState | null> {
       clinic = { id: m.id, name: m.name, timezone: m.timezone };
       role = m.role;
       permissions = permissionsFor(m.role, m.permission_overrides);
+    } else if (row.is_platform_admin) {
+      // No membership: only an unexpired, unrevoked grant from the clinic lets support in.
+      const g = await withTenant({ clinicId: row.active_clinic_id, userId: row.id }, (db) =>
+        db.one<{ grant_id: string; scope: SupportScope; expires_at: Date; id: string; name: string; timezone: string }>(
+          `SELECT g.id AS grant_id, g.scope, g.expires_at, c.id, c.name, c.timezone
+           FROM support_grants g JOIN clinics c ON c.id = g.clinic_id
+           WHERE g.clinic_id = $2 AND g.support_user_id = $1 AND g.revoked_at IS NULL
+             AND g.expires_at > now() AND c.status <> 'closed'
+           ORDER BY g.expires_at DESC LIMIT 1`,
+          [row.id, row.active_clinic_id],
+        ),
+      );
+      if (g) {
+        clinic = { id: g.id, name: g.name, timezone: g.timezone };
+        support = { grantId: g.grant_id, scope: g.scope, expiresAt: new Date(g.expires_at) };
+        permissions = supportPermissions(g.scope);
+      }
     }
   }
 
-  return { sessionId: row.session_id, mfaPassed: row.mfa_passed, user, clinic, role, permissions };
+  return { sessionId: row.session_id, mfaPassed: row.mfa_passed, user, clinic, role, permissions, support };
 }
 
 /** Whether this user must have 2FA turned on before doing anything. */
@@ -119,14 +139,16 @@ export function mfaRequired(s: SessionState): boolean {
 }
 
 /** Guard for clinic screens. Walks the user through 2FA / clinic choice as needed. */
-export async function requireClinicUser(perm?: Permission): Promise<SessionState & { clinic: NonNullable<SessionState['clinic']>; role: Role }> {
+export type ClinicSession = SessionState & { clinic: NonNullable<SessionState['clinic']> };
+
+export async function requireClinicUser(perm?: Permission): Promise<ClinicSession> {
   const s = await getSession();
   if (!s) redirect('/login');
   if (s.user.mfa_enabled && !s.mfaPassed) redirect('/login/2fa');
-  if (!s.clinic || !s.role) redirect(s.user.is_platform_admin ? '/admin' : '/select-clinic');
+  if (!s.clinic || (!s.role && !s.support)) redirect(s.user.is_platform_admin ? '/admin' : '/select-clinic');
   if (mfaRequired(s) && !s.user.mfa_enabled) redirect('/setup-2fa');
   if (perm && !s.permissions.has(perm)) redirect('/forbidden');
-  return s as SessionState & { clinic: NonNullable<SessionState['clinic']>; role: Role };
+  return s as ClinicSession;
 }
 
 /** Guard for screens that only need a fully signed-in user (2FA passed if enabled). */
@@ -145,6 +167,9 @@ export async function requirePlatformAdmin(): Promise<SessionState> {
 }
 
 /** Shorthand for running tenant queries as the signed-in user. */
-export function tenantDb<T>(s: { clinic: { id: string }; user: { id: string } }, fn: (db: Db) => Promise<T>) {
-  return withTenant({ clinicId: s.clinic.id, userId: s.user.id }, fn);
+export function tenantDb<T>(
+  s: { clinic: { id: string }; user: { id: string }; support?: SessionState['support'] },
+  fn: (db: Db) => Promise<T>,
+) {
+  return withTenant({ clinicId: s.clinic.id, userId: s.user.id, readOnly: s.support?.scope === 'read' }, fn);
 }

@@ -27,7 +27,7 @@ export default async function AuditPage() {
             {rows.map((r) => (
               <tr key={r.id}>
                 <td className="small">{dateTime(r.at, s.clinic.timezone)}</td>
-                <td>{r.actor ?? (r.actor_kind === 'system' ? 'System' : '—')}</td>
+                <td>{r.actor ?? (r.actor_kind === 'system' ? 'System' : '—')}{r.actor_kind === 'support' && <span className="badge warn" style={{ marginLeft: 6 }}>support</span>}</td>
                 <td><code>{r.action}</code></td>
                 <td className="small">{r.entity === 'client' && r.entity_id ? <a href={`/clients/${r.entity_id}`}>client</a> : r.entity ?? ''}</td>
                 <td className="small muted">{Object.keys(r.detail ?? {}).length ? JSON.stringify(r.detail) : ''}</td>
