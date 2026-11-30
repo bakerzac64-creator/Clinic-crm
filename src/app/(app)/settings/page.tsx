@@ -37,6 +37,7 @@ export default async function SettingsPage() {
         </div>
         <div className="row">
           {isOwner && <a className="btn secondary" href="/settings/staff">Staff and invites</a>}
+          {s.permissions.has('settings.manage') && <a className="btn secondary" href="/settings/website">Website form</a>}
           {s.permissions.has('settings.manage') && <a className="btn secondary" href="/settings/support">Support access</a>}
           {s.permissions.has('audit.view') && <a className="btn secondary" href="/settings/audit">Audit log</a>}
         </div>
