@@ -37,6 +37,7 @@ export default async function SessionPage({ params }: { params: Promise<{ token:
           </div>
         )}
         <SessionBlocks text={page.text ?? ''} />
+        {page.parking && <><h2>Parking</h2><p>{page.parking}</p></>}
         {page.address && <p className="small muted" style={{ marginTop: 16 }}>{page.clinic_name} · {page.address}</p>}
       </div>
     </div>

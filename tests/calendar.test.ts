@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { freeSlots } from '@/lib/followup';
 import { dayKeyOf, dayOf, gridHours, layoutDay, minuteOfDay, weekOf } from '@/lib/calendar';
 
 describe('calendar weeks', () => {
@@ -57,5 +58,23 @@ describe('calendar days and the time grid', () => {
   it('shows 7 am to 7 pm, stretched for earlier or later bookings', () => {
     expect(gridHours([])).toEqual({ from: 7, to: 19 });
     expect(gridHours([{ start: 6 * 60 + 30, end: 7 * 60 + 30 }, { start: 19 * 60, end: 20 * 60 + 15 }])).toEqual({ from: 6, to: 21 });
+  });
+});
+
+describe('empty slots for the follow-up card', () => {
+  const OPEN = { tue: [['08:00', '12:00']] as [string, string][], wed: [['08:00', '10:00']] as [string, string][] };
+  it('counts free chamber-hours from now on, on the hour', () => {
+    const now = new Date('2026-11-30T23:30:00Z'); // Tue 1 Dec, 9:30 am Brisbane
+    const at = (h: number) => new Date(Date.UTC(2026, 11, 1, h - 10));
+    const days = freeSlots('Australia/Brisbane', OPEN, ['c1', 'c2'], [
+      { resource_id: 'c1', starts_at: at(10), ends_at: new Date(at(10).getTime() + 50 * 60e3) }, // 10–10:50 in chamber 1
+      { resource_id: 'c2', starts_at: at(11), ends_at: at(12) },
+      { resource_id: 'c1', starts_at: at(11), ends_at: at(12) },
+    ], 2, now);
+    expect(days.map((d) => d.key)).toEqual(['2026-12-01', '2026-12-02']);
+    // 8 and 9 am have passed; 10 am has one chamber free; 11 am is full.
+    expect(days[0].slots.map((s) => [s.at.toISOString(), s.free])).toEqual([['2026-12-01T00:00:00.000Z', 1]]);
+    expect(days[0].freeHours).toBe(1);
+    expect(days[1].freeHours).toBe(4); // Wed 8–10, both chambers
   });
 });

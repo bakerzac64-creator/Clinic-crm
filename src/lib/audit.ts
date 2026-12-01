@@ -16,6 +16,8 @@ export type AuditAction =
   | 'import.fresha_clients'
   | 'import.fresha_appointments'
   | 'inbound_email.processed'
+  | 'monthly_summary.saved'
+  | 'location.updated'
   | 'permission.changed'
   | 'staff.invited'
   | 'staff.invite_revoked'

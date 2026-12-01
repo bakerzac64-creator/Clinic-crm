@@ -112,7 +112,7 @@ export function reviewUrl(token: string): string {
   return `${(process.env.APP_BASE_URL ?? '').replace(/\/$/, '')}/r/${token}`;
 }
 
-/** Recipes that add the session page link (when there is one). */
+/** Recipes that add the session page link and parking directions (when there are some). */
 const SESSION_LINK_RECIPES: RecipeKey[] = ['booking_confirmation', 'reminder'];
 
 const BOOKING_RECIPES: RecipeKey[] = ['booking_confirmation', 'reminder', 'post_session', 'review_request', 'first_visit_to_pack', 'win_back'];
@@ -140,8 +140,9 @@ async function consent(db: Db, clientId: string, channel: string, purpose: strin
 }
 
 export async function runAutomations(db: Db, clinicId: string, now = new Date()): Promise<RunSummary> {
-  const clinic = await db.one<{ name: string; timezone: string; booking_url: string | null; last_booking_data: Date | null; uses_fresha: boolean }>(
+  const clinic = await db.one<{ name: string; timezone: string; booking_url: string | null; last_booking_data: Date | null; uses_fresha: boolean; parking: string | null }>(
     `SELECT c.name, c.timezone, c.brand->>'booking_url' AS booking_url,
+            (SELECT l.parking FROM locations l ORDER BY l.created_at LIMIT 1) AS parking,
             greatest((SELECT max(created_at) FROM bookings), (SELECT max(created_at) FROM import_jobs),
                      (SELECT max(received_at) FROM inbound_emails)) AS last_booking_data,
             EXISTS (SELECT 1 FROM integrations i WHERE i.type = 'fresha') AS uses_fresha
@@ -223,8 +224,10 @@ export async function runAutomations(db: Db, clinicId: string, now = new Date())
           booking_time: fmtWhen(c.starts_at, clinic.timezone), pack_credits: c.pack_credits,
           pack_expiry: c.pack_expiry ? new Intl.DateTimeFormat('en-AU', { timeZone: clinic.timezone, day: 'numeric', month: 'short' }).format(new Date(c.pack_expiry)) : null,
           booking_link: clinic.booking_url, review_link: reviewLink, session_link: sessionLink,
+          parking: SESSION_LINK_RECIPES.includes(r.key) ? clinic.parking : null,
         };
         let body = renderTemplate(r.body, data);
+        if (data.parking && !r.body.includes('{parking}')) body += ` Parking: ${/[.!?]$/.test(data.parking) ? data.parking : `${data.parking}.`}`;
         if (sessionLink && !r.body.includes('{session_link}')) body += ` What to expect: ${sessionLink}`;
         if (r.purpose === 'marketing') body = withMarketingFooter(body, channel, clinic.name);
         const flags = complianceFlags(body);

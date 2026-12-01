@@ -6,7 +6,8 @@ import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { parseFreshaAppointmentsCsv, parseFreshaClientsCsv } from '@/lib/fresha/csv';
 import { importFreshaAppointments, importFreshaClients } from '@/lib/fresha/import';
 import { processInboundEmail } from '@/lib/fresha/inbound';
-import { dateTime } from '@/lib/format';
+import { revalidatePath } from 'next/cache';
+import { dateTime, money } from '@/lib/format';
 
 const MAX_BYTES = 15 * 1024 * 1024;
 
@@ -87,8 +88,22 @@ export async function testEmailAction(_prev: ActionResult, form: FormData): Prom
   const subject = String(form.get('subject') ?? '');
   if (!raw.trim()) return { error: 'Paste the email text first.' };
   const dryRun = form.get('apply') !== 'on';
-  const input = subject ? { subject, text: raw } : raw;
-  const { parsed, result } = await processInboundEmail(s.clinic.id, input, { userId: s.user.id, dryRun });
+  const isHtml = /<(table|td|div|span|p)\b/i.test(raw);
+  const input = subject ? (isHtml ? { subject, html: raw } : { subject, text: raw }) : raw;
+  const { parsed, result, summary } = await processInboundEmail(s.clinic.id, input, { userId: s.user.id, dryRun });
+  if (summary !== undefined) {
+    if (!summary) return { error: 'This looks like a Fresha monthly summary, but the figures couldn’t be read. Try pasting the raw email source.' };
+    const m = (c: number | null) => (c === null ? '?' : money(c));
+    const lines = [
+      `Fresha monthly summary for ${new Intl.DateTimeFormat('en-AU', { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(summary.month))}`,
+      `Sales ${m(summary.salesCents)} · ${summary.appointments ?? '?'} appointments · average sale ${m(summary.avgSaleCents)}`,
+      `Occupancy ${summary.occupancy === null ? '?' : `${Math.round(summary.occupancy * 100)}%`} · ${summary.clients ?? '?'} clients (${summary.newClients ?? '?'} new, ${summary.returningClients ?? '?'} returning)`,
+      dryRun ? '\nDry run only. Tick “Apply it” to save it as the baseline on your dashboard.' : '\nSaved. Your dashboard now compares against it.',
+    ];
+    if (!dryRun) revalidatePath('/dashboard');
+    return { ok: lines.join('\n') };
+  }
+  if (!parsed) return { error: 'Couldn’t read that email.' };
   const lines = [
     `Event: ${parsed.kind}`,
     `Client: ${parsed.clientName ?? '?'}`,
