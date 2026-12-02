@@ -17,6 +17,7 @@
     "test": "vitest run"
   },
   "dependencies": {
+    "@anthropic-ai/sdk": "^1.16.0",
     "csv-parse": "^7.0.3",
     "next": "^15.5.29",
     "otplib": "^12.0.1",
