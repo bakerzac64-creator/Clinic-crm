@@ -1,3 +1,4 @@
+import { HEARD_FROM } from '@/lib/sources';
 import { ActionForm } from '@/components/ActionForm';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { createClientAction } from '../actions';
@@ -16,9 +17,10 @@ export default async function NewClientPage() {
             <div className="field"><label>Mobile</label><input name="phone" type="tel" placeholder="04xx xxx xxx" /></div>
             <div className="field"><label>Email</label><input name="email" type="email" /></div>
             <div className="field">
-              <label>Source</label>
-              <select name="source" defaultValue="Phone enquiry">
-                {['Phone enquiry', 'Walk-in', 'Website', 'Google', 'Instagram', 'Facebook', 'Referral partner', 'Word of mouth', 'Other'].map((o) => <option key={o}>{o}</option>)}
+              <label>How did they hear about us?</label>
+              <select name="source" defaultValue="">
+                <option value="">Not asked yet</option>
+                {HEARD_FROM.map((o) => <option key={o}>{o}</option>)}
               </select>
             </div>
             <div className="field">

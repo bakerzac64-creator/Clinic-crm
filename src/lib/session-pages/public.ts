@@ -2,7 +2,7 @@ import 'server-only';
 import { withTenant } from '../db';
 
 export type PublicPage = {
-  title: string; text: string; clinic_name: string; timezone: string; booking_url: string | null; address: string | null;
+  title: string; text: string; clinic_name: string; timezone: string; booking_url: string | null; address: string | null; parking: string | null;
 };
 export type PublicBooking = { first_name: string; service: string | null; starts_at: Date; ends_at: Date; status: string };
 
@@ -11,7 +11,8 @@ export async function loadSessionPage(clinicId: string, pageId: string, visitId:
   return withTenant({ clinicId, userId: null }, async (db) => {
     const page = await db.one<PublicPage>(
       `SELECT p.title, p.content->>'text' AS text, c.name AS clinic_name, c.timezone, nullif(c.brand->>'booking_url', '') AS booking_url,
-              (SELECT address FROM locations ORDER BY created_at LIMIT 1) AS address
+              (SELECT address FROM locations ORDER BY created_at LIMIT 1) AS address,
+              (SELECT parking FROM locations ORDER BY created_at LIMIT 1) AS parking
        FROM session_pages p JOIN clinics c ON c.id = p.clinic_id WHERE p.id = $1 AND p.published`,
       [pageId],
     );

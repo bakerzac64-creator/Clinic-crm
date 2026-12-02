@@ -2,8 +2,10 @@
  * Demo data. Fake people only (names are invented, emails use example.com,
  * mobiles use ACMA's reserved-for-fiction 0491 570 xxx range or are blank).
  *
- * Tenant 1 is shaped like the pilot clinic: a solo-operator hyperbaric clinic
- * with 3 chambers, 30 min $55 / 50 min $105 sessions and two packs.
+ * Tenant 1 is shaped like the pilot clinic (made-up people and figures): a
+ * small hyperbaric clinic with 2 chambers and one practitioner, about 40
+ * visits a week, roughly 70% returning clients and 30% new, occupancy near
+ * 25%, 30 min $55 / 50 min $105 sessions and two packs.
  * Tenant 2 is a small second clinic, there to prove tenant isolation.
  *
  * Run as the owner role (DATABASE_ADMIN_URL). Every row is written with
@@ -111,22 +113,27 @@ const hbot = (await one<{ id: string }>(
 await asClinic(hbot);
 await q(`INSERT INTO memberships (clinic_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'marketing')`, [hbot, hbotOwner, marketer]);
 await q(`INSERT INTO clinic_profiles (clinic_id, tone_notes, services_summary) VALUES ($1, $2, $3)`, [
-  hbot, 'Warm, plain and calm. First names. No medical claims.', 'Hyperbaric oxygen sessions in 3 private chambers. 30 or 50 minute sessions, packs available.',
+  hbot, 'Warm, plain and calm. First names. No medical claims.', 'Hyperbaric oxygen sessions in 2 private chambers, plus consults with our practitioner. 30 or 50 minute sessions, packs available.',
 ]);
 
 const OPEN_HOURS = { mon: [['08:00', '18:00']], tue: [['08:00', '18:00']], wed: [['08:00', '18:00']], thu: [['08:00', '18:00']], fri: [['08:00', '18:00']], sat: [['08:00', '13:00']] };
 const loc = (await one<{ id: string }>(
-  `INSERT INTO locations (clinic_id, name, address, open_hours) VALUES ($1, 'Bowen Hills', 'Bowen Hills QLD 4006', $2) RETURNING id`,
-  [hbot, OPEN_HOURS],
+  `INSERT INTO locations (clinic_id, name, address, open_hours, parking) VALUES ($1, 'Bowen Hills', 'Bowen Hills QLD 4006', $2, $3) RETURNING id`,
+  [hbot, OPEN_HOURS, 'Two free customer bays behind the building, entry from the side lane. Street parking nearby is 2-hour metered.'],
 )).id;
 const chambers: string[] = [];
-for (const n of [1, 2, 3]) {
+for (const n of [1, 2]) {
   chambers.push((await one<{ id: string }>(
     `INSERT INTO resources (clinic_id, location_id, name, kind) VALUES ($1, $2, $3, 'chamber') RETURNING id`, [hbot, loc, `Chamber ${n}`],
   )).id);
 }
+// The practitioner is a bookable resource too, for consults (not counted in chamber occupancy).
+const practitioner = (await one<{ id: string }>(
+  `INSERT INTO resources (clinic_id, location_id, name, kind) VALUES ($1, $2, 'Matt', 'practitioner') RETURNING id`, [hbot, loc],
+)).id;
 const s30 = (await one<{ id: string }>(`INSERT INTO services (clinic_id, name, duration_min, price_cents) VALUES ($1, '30 min session', 30, 5500) RETURNING id`, [hbot])).id;
 const s50 = (await one<{ id: string }>(`INSERT INTO services (clinic_id, name, duration_min, price_cents) VALUES ($1, '50 min session', 50, 10500) RETURNING id`, [hbot])).id;
+const consult = (await one<{ id: string }>(`INSERT INTO services (clinic_id, name, duration_min, price_cents) VALUES ($1, 'Consult', 30, 8000) RETURNING id`, [hbot])).id;
 // Expiry periods are placeholders until confirmed with the clinic.
 const pack10 = (await one<{ id: string }>(
   `INSERT INTO pack_products (clinic_id, name, credits, price_cents, expiry_days, eligible_service_ids) VALUES ($1, '10-pack', 10, 80000, 365, $2) RETURNING id`,
@@ -153,15 +160,19 @@ for (const [name, type] of [['Riverside Sports Physio (demo)', 'physio'], ['Vall
 await q(`INSERT INTO integrations (clinic_id, type, status) VALUES ($1, 'fresha', 'csv_and_email')`, [hbot]);
 
 // Clients: join day spread over the past ~7 months, growing toward today; some churn.
-const SOURCES: [string, number][] = [['Google', 30], ['Website', 20], ['Referral partner', 20], ['Word of mouth', 15], ['Instagram', 10], ['Walk-in', 5]];
+// "How did you hear about us?" answers; "Phone enquiry" means staff didn't ask.
+const SOURCES: [string, number][] = [['Google', 26], ['Friend or family', 24], ['Health practitioner', 14], ['Instagram or Facebook', 10],
+  ['Walked or drove past', 6], ['Fresha', 4], ['Phone enquiry', 16]];
+const REFERRED = 'Health practitioner';
 interface SimClient { id: string; joinDay: number; churnDay: number; gapDays: number; books: boolean; source: string }
 const sim: SimClient[] = [];
-for (let i = 0; i < 260; i++) {
+const CLIENTS = 135;
+for (let i = 0; i < CLIENTS; i++) {
   const p = fakePerson(i);
-  const joinDay = -Math.floor(Math.sqrt(rand()) * 210) + 2; // more joiners recently
+  const joinDay = -Math.floor(Math.pow(rand(), 1.15) * 210) + 2; // a steady trickle, a bit more recently
   const source = weighted(SOURCES);
-  const partner = source === 'Referral partner' ? pick(partners) : null;
-  const churnDay = chance(0.4) ? joinDay + 7 + Math.floor(rand() * 80) : 9999;
+  const partner = source === REFERRED ? pick(partners) : null;
+  const churnDay = chance(0.5) ? joinDay + 7 + Math.floor(rand() * 80) : 9999;
   const c = await one<{ id: string }>(
     `INSERT INTO clients (clinic_id, first_name, last_name, phone, phone_e164, email, source, referral_partner_id, tags, created_at)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING id`,
@@ -169,7 +180,7 @@ for (let i = 0; i < 260; i++) {
      chance(0.15) ? ['athlete'] : chance(0.1) ? ['early-mornings'] : [], new Date(now.getTime() + Math.min(0, joinDay) * DAY)],
   );
   // Visit rhythm: regulars every few days, occasional visitors every couple of weeks.
-  const gapDays = weighted([[3, 15], [5, 25], [7, 30], [12, 20], [20, 10]] as [number, number][]);
+  const gapDays = weighted([[5, 10], [7, 25], [10, 25], [14, 25], [21, 15]] as [number, number][]);
   sim.push({ id: c.id, joinDay: Math.min(0, joinDay), churnDay, gapDays, books: chance(0.85), source });
   if (p.email && chance(0.55)) {
     await q(`INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at)
@@ -186,13 +197,14 @@ for (let i = 0; i < 260; i++) {
 // Bookings: each client visits on their own rhythm, placed into a free chamber slot.
 const END_DAY = 7;
 const taken = new Set<string>(); // "day|hour|chamberIndex"
-function freeSlot(day: number): { day: number; hour: number; chamber: number } | null {
+/** Chambers are 0 and 1; 2 is the practitioner (consults). */
+function freeSlot(day: number, consult = false): { day: number; hour: number; chamber: number } | null {
   for (let d = day; d < day + 4 && d <= END_DAY; d++) {
     const dow = localDow(TZ1, d);
     const hours = dow === 0 ? [] : dow === 6 ? [8, 9, 10, 11, 12] : [8, 9, 10, 11, 12, 13, 14, 15, 16, 17];
     const order = [...hours].sort(() => rand() - 0.5);
     for (const hour of order) {
-      for (const ch of [0, 1, 2].sort(() => rand() - 0.5)) {
+      for (const ch of consult ? [2] : [0, 1].sort(() => rand() - 0.5)) {
         const k = `${d}|${hour}|${ch}`;
         if (!taken.has(k)) { taken.add(k); return { day: d, hour, chamber: ch }; }
       }
@@ -209,19 +221,20 @@ for (const c of sim) {
   let pack: { id: string; left: number } | null = null;
   let futureBooked = false;
   while (day <= END_DAY && day < c.churnDay && !futureBooked) {
-    const slot = freeSlot(day);
+    const isConsult = chance(0.12);
+    const slot = freeSlot(day, isConsult);
     if (!slot) break;
     const startsAt = localAt(TZ1, slot.day, slot.hour, 0);
     const past = startsAt < now;
     futureBooked = !past;
-    const svc = chance(0.6) ? { id: s50, min: 50, price: 10500 } : { id: s30, min: 30, price: 5500 };
+    const svc = isConsult ? { id: consult, min: 30, price: 8000 } : chance(0.7) ? { id: s50, min: 50, price: 10500 } : { id: s30, min: 30, price: 5500 };
     const status = past ? weighted([['completed', 90], ['no_show', 4], ['cancelled', 6]] as [string, number][]) : 'booked';
-    const usePack = pack !== null && pack.left > 0;
+    const usePack = !isConsult && pack !== null && pack.left > 0;
     await q(
       `INSERT INTO bookings (clinic_id, client_id, service_id, resource_id, starts_at, ends_at, status, price_cents, pack_purchase_id,
                              source_system, external_id, created_at)
        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'fresha', $10, $11)`,
-      [hbot, c.id, svc.id, chambers[slot.chamber], startsAt, new Date(startsAt.getTime() + svc.min * 60000), status,
+      [hbot, c.id, svc.id, slot.chamber === 2 ? practitioner : chambers[slot.chamber], startsAt, new Date(startsAt.getTime() + svc.min * 60000), status,
        usePack ? null : svc.price, usePack ? pack!.id : null, `DEMO${100000 + bookingCount}`,
        new Date(Math.min(now.getTime(), startsAt.getTime() - (1 + Math.floor(rand() * 7)) * DAY))],
     );
@@ -243,7 +256,7 @@ for (const c of sim) {
            new Date(purchasedAt.getTime() + (tenPack ? 365 : 180) * DAY)],
         );
         pack = { id: pp.id, left: tenPack ? 10 : 6 };
-      } else if (completed === 1 && chance(0.3)) {
+      } else if (completed === 1 && chance(0.4)) {
         break; // one-off visitor
       }
     }
@@ -282,7 +295,7 @@ for (let i = 0; i < 6; i++) {
   const source = weighted(SOURCES);
   const c = await one<{ id: string }>(
     `INSERT INTO clients (clinic_id, first_name, last_name, email, source, referral_partner_id, created_at) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
-    [hbot, p.first, p.last, p.email, source, source === 'Referral partner' ? pick(partners) : null, created],
+    [hbot, p.first, p.last, p.email, source, source === REFERRED ? pick(partners) : null, created],
   );
   await q(`INSERT INTO leads (clinic_id, client_id, pipeline_stage_id, source, created_at, stage_changed_at) VALUES ($1, $2, $3, $4, $5, $5)`,
     [hbot, c.id, stageIds[i < 4 ? 'New enquiry' : 'Contacted'], source, created]);
@@ -369,7 +382,7 @@ await q(`UPDATE clinics SET brand = brand || '{"google_review_url": "https://exa
   for (const r of praised) await setPublished(sdb, r.id, hbotOwner, true);
   const g = await addReview(sdb, hbot, hbotOwner, {
     source: 'google', authorName: 'Jordan P.', rating: 5, consent: true,
-    text: 'Friendly, professional and always on time. Free parking out the front too.',
+    text: 'Friendly, professional and always on time. Easy to find too.',
   });
   await setPublished(sdb, g, hbotOwner, true);
   const flagged = await addReview(sdb, hbot, hbotOwner, {
@@ -394,8 +407,25 @@ Your ears will feel the pressure change, a bit like taking off in a plane. We'll
 ## After your session
 Take it easy for the rest of the day and keep drinking water.
 
-## Getting here
-Free parking out the front. Let us know if you're running late.` }]);
+## Running late?
+Give us a call and we'll do our best to fit you in.` }]);
+
+// Fresha "Monthly summary" figures for the last two months (made up, shaped like a small clinic).
+{
+  const p = utcToZonedParts(now, TZ1);
+  const monthKey = (back: number) => { const d = new Date(Date.UTC(p.y, p.m - 1 - back, 1)); return `${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}-01`; };
+  for (const [back, m] of [
+    [2, { sales: 1090500, appts: 165, avg: 9620, occ: 0.235, clients: 56, nw: 18, ret: 38, ch: { Offline: 830000, 'Book now link': 197000, Marketing: 41500, 'Fresha Marketplace': 22000 },
+          chg: { sales: 0.021, appointments: 0.012, avgSale: 0.006, occupancy: 0.004, clients: 0.036 } }],
+    [1, { sales: 1072000, appts: 160, avg: 9240, occ: 0.23, clients: 55, nw: 17, ret: 38, ch: { Offline: 812000, 'Book now link': 214000, Marketing: 26000, 'Fresha Marketplace': 20000 },
+          chg: { sales: -0.017, appointments: -0.03, avgSale: -0.039, occupancy: -0.005, clients: -0.018 } }],
+  ] as const) {
+    await q(`INSERT INTO monthly_summaries (clinic_id, month, sales_cents, appointments, avg_sale_cents, occupancy, clients, new_clients, returning_clients,
+                                            sales_by_channel, new_by_source, changes)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)`,
+      [hbot, monthKey(back), m.sales, m.appts, m.avg, m.occ, m.clients, m.nw, m.ret, m.ch, { Offline: Math.round(m.nw * 0.7), 'Book now link': Math.round(m.nw * 0.25) }, m.chg]);
+  }
+}
 
 // Website form snippet for the demo clinic.
 await q(`INSERT INTO web_widgets (clinic_id, type, settings) VALUES ($1, 'form', $2)`, [hbot, {

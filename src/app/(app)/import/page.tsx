@@ -61,7 +61,7 @@ export default async function ImportPage() {
 
         <div className="card">
           <h2>Test the email reader</h2>
-          <p className="small muted">Forward yourself a Fresha notification and paste it here (subject plus body, or the raw email source) to check what the CRM reads.</p>
+          <p className="small muted">Forward yourself a Fresha notification and paste it here (subject plus body, or the raw email source) to check what the CRM reads. Fresha’s “Monthly summary” email works here too: it becomes the last-month baseline on your dashboard.</p>
           <ActionForm action={testEmailAction} submitLabel="Read email" pendingLabel="Reading…">
             <div className="field"><label>Subject (optional if pasting raw source)</label><input name="subject" /></div>
             <div className="field"><label>Email body or raw source</label><textarea name="raw" style={{ minHeight: 140 }} required /></div>

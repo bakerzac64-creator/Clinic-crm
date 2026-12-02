@@ -78,6 +78,7 @@ export interface MergeData {
   booking_link?: string | null;
   review_link?: string | null;
   session_link?: string | null;
+  parking?: string | null;
 }
 
 /** Fills {merge_fields}. Unknown or empty fields become blank, never "{field}". */

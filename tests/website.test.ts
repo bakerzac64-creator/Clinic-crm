@@ -113,6 +113,25 @@ d('website enquiries (database)', () => {
     });
   });
 
+  it('keeps "how did you hear about us" as the client source, and only real answers', async () => {
+    await inClinic(hbot, async (c, db) => {
+      const a = await saveEnquiry(db, w(), { ...base, ip: '203.0.113.30', phone: '0400 000 301', heardFrom: 'Friend or family' });
+      const b = await saveEnquiry(db, w(), { ...base, ip: '203.0.113.31', phone: '0400 000 302', heardFrom: '<script>' });
+      if (!a.ok || !b.ok) throw new Error('not saved');
+      const src = async (id: string) => (await c.query(`SELECT source FROM clients WHERE id = $1`, [id])).rows[0].source;
+      expect(await src(a.clientId)).toBe('Friend or family');
+      expect(await src(b.clientId)).toBe('Website');
+      // A later answer fills in a client who was never asked, without overwriting a real answer.
+      await saveEnquiry(db, w(), { ...base, ip: '203.0.113.32', phone: '0400 000 302', heardFrom: 'Google' });
+      await saveEnquiry(db, w(), { ...base, ip: '203.0.113.33', phone: '0400 000 301', heardFrom: 'Google' });
+      expect(await src(b.clientId)).toBe('Google');
+      expect(await src(a.clientId)).toBe('Friend or family');
+      // Every answer is kept on its submission (all in one transaction here, so same created_at; compare as a set).
+      const subs = (await c.query(`SELECT array_agg(payload->>'heard_from' ORDER BY payload->>'heard_from') AS h FROM form_submissions WHERE client_id = $1`, [a.clientId])).rows[0];
+      expect(subs.h).toEqual(['Friend or family', 'Google']);
+    });
+  });
+
   it('a repeat enquiry reuses the client and their open lead', async () => {
     await inClinic(hbot, async (c, db) => {
       const a = await saveEnquiry(db, w(), { ...base, ip: '203.0.113.10' });

@@ -1,3 +1,4 @@
+import { HEARD_FROM } from '@/lib/sources';
 import type { Metadata } from 'next';
 import { ActionForm } from '@/components/ActionForm';
 import { withTenant } from '@/lib/db';
@@ -71,6 +72,13 @@ export default async function WidgetPage({ params, searchParams }: {
             </select>
           </div>
         )}
+        <div className="field">
+          <label htmlFor="heard_from">How did you hear about us? (optional)</label>
+          <select id="heard_from" name="heard_from" defaultValue="">
+            <option value="">Choose one</option>
+            {HEARD_FROM.map((h) => <option key={h} value={h}>{h}</option>)}
+          </select>
+        </div>
         <div className="field">
           <label htmlFor="message">Question or best time to call (optional)</label>
           <textarea id="message" name="message" rows={3} maxLength={500} />

@@ -22,6 +22,7 @@ export default async function PublicSessionPage({ params }: { params: Promise<{ 
         <h1>{page.title}</h1>
         <SessionBlocks text={page.text ?? ''} />
         {page.booking_url && <p style={{ marginTop: 16 }}><a className="btn" href={page.booking_url} rel="noopener">Book online</a></p>}
+        {page.parking && <><h2>Parking</h2><p>{page.parking}</p></>}
         {page.address && <p className="small muted" style={{ marginTop: 16 }}>{page.clinic_name} · {page.address}</p>}
       </div>
     </div>

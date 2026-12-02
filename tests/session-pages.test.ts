@@ -150,6 +150,8 @@ d('session pages (database)', () => {
       )).rows[0];
       expect(m.body).toContain(`What to expect: `);
       expect(m.body).toContain(`/s/${m.token}`);
+      // The demo location has parking directions, so they go in too.
+      expect(m.body).toMatch(/Parking: Two free customer bays[^]*\. What to expect/);
     });
   });
 });

@@ -4,6 +4,7 @@ import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 import { recipeByKey } from '@/lib/messaging/recipes';
+import { HEARD_FROM } from '@/lib/sources';
 import { addLeadForClientAction, updateClientAction } from '../actions';
 
 export const dynamic = 'force-dynamic';
@@ -107,7 +108,14 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                       <div className="field"><label>Email</label><input name="email" type="email" defaultValue={c.email ?? ''} /></div>
                     </>
                   ) : null}
-                  <div className="field"><label>Source</label><input name="source" defaultValue={c.source ?? ''} /></div>
+                  <div className="field">
+                    <label>How they heard about us</label>
+                    <select name="source" defaultValue={c.source ?? ''}>
+                      <option value="">Not asked yet</option>
+                      {c.source && !(HEARD_FROM as readonly string[]).includes(c.source) && <option value={c.source}>{c.source}</option>}
+                      {HEARD_FROM.map((o) => <option key={o}>{o}</option>)}
+                    </select>
+                  </div>
                   <div className="field">
                     <label>Referral partner</label>
                     <select name="referral_partner_id" defaultValue={c.referral_partner_id ?? ''}>

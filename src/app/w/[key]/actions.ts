@@ -22,7 +22,7 @@ export async function sendEnquiryAction(_prev: ActionResult, form: FormData): Pr
   const res = await withTenant({ clinicId: w.clinic_id, userId: null }, (db) =>
     saveEnquiry(db, { clinicId: w.clinic_id, clinicName: w.clinic_name, widgetId: w.widget_id }, {
       firstName: str(form, 'first_name'), lastName: str(form, 'last_name'), phone: str(form, 'phone'), email: str(form, 'email'),
-      interest: str(form, 'interest').slice(0, 100), message: str(form, 'message'), marketingConsent: form.get('marketing') === 'on',
+      interest: str(form, 'interest').slice(0, 100), heardFrom: str(form, 'heard_from'), message: str(form, 'message'), marketingConsent: form.get('marketing') === 'on',
       pageUrl: str(form, 'page') || null, referrer: str(form, 'ref') || null, ip,
     }),
   );

@@ -9,6 +9,7 @@ import { findClinicalWording } from '../clinical';
 import type { Db } from '../db';
 import { findClient } from '../fresha/import';
 import { normalizeAuPhone, normalizeEmail } from '../phone';
+import { asHeardFrom, NOT_ASKED } from '../sources';
 
 /** Submissions from one address per clinic per hour before we stop accepting. */
 export const MAX_PER_HOUR = 5;
@@ -59,6 +60,8 @@ export function utmFrom(pageUrl: string | null): Record<string, string> {
 
 export type Enquiry = {
   firstName: string; lastName: string; phone: string; email: string; interest: string; message: string;
+  /** "How did you hear about us?" One of HEARD_FROM, or blank. */
+  heardFrom?: string;
   marketingConsent: boolean; pageUrl: string | null; referrer: string | null; ip: string | null;
 };
 
@@ -97,13 +100,14 @@ export async function saveEnquiry(
   const clinical = findClinicalWording(e.message);
   const message = clinical.length ? null : e.message.trim() || null;
   const wording = CONSENT_WORDING(w.clinicName);
+  const heardFrom = asHeardFrom(e.heardFrom);
 
   const sub = await db.one<{ id: string }>(
     `INSERT INTO form_submissions (clinic_id, widget_id, page_url, utm, referrer, payload, consent_snapshot, ip_hash)
      VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
     [w.clinicId, w.widgetId, e.pageUrl?.slice(0, 500) ?? null, utmFrom(e.pageUrl), e.referrer?.slice(0, 500) ?? null,
      { first_name: e.firstName.trim(), last_name: e.lastName.trim() || null, phone, email, interest: e.interest.trim() || null,
-       message, message_removed: clinical.length > 0 },
+       heard_from: heardFrom, message, message_removed: clinical.length > 0 },
      { marketing: e.marketingConsent, wording: e.marketingConsent ? wording : null }, hash],
   );
 
@@ -112,16 +116,18 @@ export async function saveEnquiry(
   if (!clientId) {
     const c = await db.one<{ id: string }>(
       `INSERT INTO clients (clinic_id, first_name, last_name, phone, phone_e164, email, source)
-       VALUES ($1, $2, $3, $4, $5, $6, 'Website') RETURNING id`,
-      [w.clinicId, e.firstName.trim(), e.lastName.trim() || null, phone, phoneE164, email],
+       VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+      [w.clinicId, e.firstName.trim(), e.lastName.trim() || null, phone, phoneE164, email, heardFrom ?? 'Website'],
     );
     clientId = c!.id;
     await audit(db, { clinicId: w.clinicId, userId: null, actorKind: 'system', action: 'client.created', entity: 'client', entityId: clientId, detail: { via: 'website' } });
   } else {
     // Fill gaps only; never overwrite details the clinic already has.
     await db.query(
-      `UPDATE clients SET phone = coalesce(phone, $2), phone_e164 = coalesce(phone_e164, $3), email = coalesce(email, $4) WHERE id = $1`,
-      [clientId, phone, phoneE164, email],
+      `UPDATE clients SET phone = coalesce(phone, $2), phone_e164 = coalesce(phone_e164, $3), email = coalesce(email, $4),
+              source = CASE WHEN $5::text IS NOT NULL AND (source IS NULL OR source = ANY($6)) THEN $5 ELSE source END
+       WHERE id = $1`,
+      [clientId, phone, phoneE164, email, heardFrom, NOT_ASKED],
     );
   }
   await db.query(`UPDATE form_submissions SET client_id = $2 WHERE id = $1`, [sub!.id, clientId]);

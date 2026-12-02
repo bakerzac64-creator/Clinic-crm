@@ -1,6 +1,7 @@
 'use server';
 
 import { revalidatePath } from 'next/cache';
+import type { ActionResult } from '@/components/ActionForm';
 import { audit } from '@/lib/audit';
 import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
 
@@ -23,4 +24,24 @@ export async function revokeSessionAction(form: FormData) {
     await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'session.revoked', entity: 'session', entityId: sessionId, detail: { target_user: target.user_id }, ip });
   });
   revalidatePath('/settings');
+}
+
+const PARKING_MAX = 200; // the database allows 200 too
+
+/** Address and parking directions for a location. Parking goes into booking confirmations and reminders. */
+export async function saveLocationAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('settings.manage');
+  const id = String(form.get('id') ?? '');
+  const address = String(form.get('address') ?? '').trim().slice(0, 200) || null;
+  const parking = String(form.get('parking') ?? '').replace(/\s+/g, ' ').trim();
+  if (parking.length > PARKING_MAX) return { error: `Please keep parking directions under ${PARKING_MAX} characters (they go in a text message).` };
+  const { ip } = await requestMeta();
+  const done = await tenantDb(s, async (db) => {
+    const row = await db.one<{ id: string }>(`UPDATE locations SET address = $2, parking = $3 WHERE id = $1 RETURNING id`, [id, address, parking || null]);
+    if (row) await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'location.updated', entity: 'location', entityId: id, detail: { parking: !!parking }, ip });
+    return !!row;
+  });
+  if (!done) return { error: 'That location no longer exists.' };
+  revalidatePath('/settings');
+  return { ok: parking ? 'Saved. Booking confirmations and reminders now include the parking directions.' : 'Saved.' };
 }

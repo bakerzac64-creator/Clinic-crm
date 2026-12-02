@@ -39,6 +39,8 @@ export interface InboundEmail {
   subject: string;
   from: string | null;
   text: string;
+  /** The HTML part, when there was one (the monthly summary reads its layout). */
+  html?: string;
 }
 
 // ───────────────────────── Raw email → text ─────────────────────────
@@ -120,6 +122,7 @@ export function readInboundEmail(input: string | { subject?: string; from?: stri
       subject: input.subject ?? '',
       from: input.from ?? null,
       text: input.text?.trim() ? input.text : htmlToText(input.html ?? ''),
+      html: input.html || undefined,
     };
   }
   const sep = input.search(/\r?\n\r?\n/);
@@ -131,6 +134,7 @@ export function readInboundEmail(input: string | { subject?: string; from?: stri
     subject: decodeHeader(headers['subject'] ?? ''),
     from: headers['from'] ? decodeHeader(headers['from']) : null,
     text: part.text?.trim() ? part.text : htmlToText(part.html ?? ''),
+    html: part.html || undefined,
   };
 }
 

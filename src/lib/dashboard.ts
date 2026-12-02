@@ -1,6 +1,7 @@
 import type { Db } from './db';
 import { utcToZonedParts, zonedTimeToUtc } from './fresha/parse-utils';
 import { LAPSED_AFTER_DAYS } from './lifecycle';
+import { sourceLabel } from './sources';
 
 /** Utilisation target from the Venture A gate: 75% for 8 weeks. */
 export const UTILISATION_GATE = 0.75;
@@ -100,7 +101,18 @@ export interface Dashboard {
   lifecycle: { stage: string; count: number }[];
   packs: { creditsOutstanding: number; expiringIn30: number; activePacks: number };
   referrals: { partner: string; type: string; clients: number; last8Weeks: number }[];
+  /** New clients in the last 8 weeks by how they heard about the clinic, and how many came in / bought a pack. */
+  newClientSources: { source: string; clients: number; visited: number; boughtPack: number }[];
+  /** The latest monthly summary from the booking system, and this month so far from bookings. */
+  monthly: { latest: MonthlySummaryRow | null; thisMonth: ThisMonth };
 }
+
+export type ThisMonth = { label: string; done: number; ahead: number; dayOfMonth: number; daysInMonth: number };
+export type MonthlySummaryRow = {
+  month: Date; sales_cents: number | null; appointments: number | null; avg_sale_cents: number | null; occupancy: number | null;
+  clients: number | null; new_clients: number | null; returning_clients: number | null;
+  sales_by_channel: Record<string, number>; changes: Partial<Record<'sales' | 'appointments' | 'avgSale' | 'occupancy' | 'clients', number>>;
+};
 
 export async function loadDashboard(db: Db, tz: string, now = new Date()): Promise<Dashboard> {
   const locs = await db.query<{ open_hours: OpenHours; resources: number }>(
@@ -158,7 +170,45 @@ export async function loadDashboard(db: Db, tz: string, now = new Date()): Promi
     [since],
   );
 
+  const srcRows = await db.query<{ source: string | null; clients: number; visited: number; bought_pack: number }>(
+    `SELECT c.source, count(*)::int AS clients,
+            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM bookings b WHERE b.client_id = c.id AND b.status = 'completed'))::int AS visited,
+            count(*) FILTER (WHERE EXISTS (SELECT 1 FROM pack_purchases p WHERE p.client_id = c.id))::int AS bought_pack
+     FROM clients c WHERE c.created_at >= $1 AND c.deleted_at IS NULL AND c.merged_into_id IS NULL GROUP BY 1`,
+    [since],
+  );
+  const bySource = new Map<string, { source: string; clients: number; visited: number; boughtPack: number }>();
+  for (const r of srcRows) {
+    const k = sourceLabel(r.source);
+    const e = bySource.get(k) ?? { source: k, clients: 0, visited: 0, boughtPack: 0 };
+    e.clients += r.clients; e.visited += r.visited; e.boughtPack += r.bought_pack;
+    bySource.set(k, e);
+  }
+  const newClientSources = [...bySource.values()].sort((a, b) => (a.source === 'Not asked yet' ? 1 : b.source === 'Not asked yet' ? -1 : b.clients - a.clients));
+
+  const latest = await db.one<MonthlySummaryRow>(
+    `SELECT month, sales_cents::int, appointments, avg_sale_cents, occupancy::float, clients, new_clients, returning_clients, sales_by_channel, changes
+     FROM monthly_summaries ORDER BY month DESC LIMIT 1`,
+  );
+  const z = utcToZonedParts(now, tz);
+  const monthStart = zonedTimeToUtc(z.y, z.m, 1, 0, 0, tz);
+  const nextMonth = new Date(Date.UTC(z.y, z.m, 1));
+  const monthEnd = zonedTimeToUtc(nextMonth.getUTCFullYear(), nextMonth.getUTCMonth() + 1, 1, 0, 0, tz);
+  const mtd = await db.one<{ done: number; ahead: number }>(
+    `SELECT count(*) FILTER (WHERE starts_at <= $3)::int AS done, count(*) FILTER (WHERE starts_at > $3)::int AS ahead
+     FROM bookings WHERE starts_at >= $1 AND starts_at < $2 AND status IN ('booked','completed')`,
+    [monthStart, monthEnd, now],
+  );
+  const monthly = {
+    latest,
+    thisMonth: {
+      label: new Intl.DateTimeFormat('en-AU', { month: 'long', timeZone: tz }).format(now),
+      done: mtd?.done ?? 0, ahead: mtd?.ahead ?? 0, dayOfMonth: z.d, daysInMonth: new Date(Date.UTC(z.y, z.m, 0)).getUTCDate(),
+    },
+  };
+
   return {
+    monthly, newClientSources,
     weeks: [thisWeek, lastWeek, eightAgo],
     trend: trendMetrics.map((m, i) => ({
       label: i === 8 ? 'This wk' : `${8 - i}w ago`,
