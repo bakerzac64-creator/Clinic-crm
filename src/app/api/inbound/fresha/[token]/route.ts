@@ -23,7 +23,8 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
 
   const ctype = req.headers.get('content-type') ?? '';
   const input = ctype.includes('application/json') ? await req.json() : await req.text();
-  const { parsed, result } = await processInboundEmail(clinicId, input);
+  const { parsed, result, summary } = await processInboundEmail(clinicId, input);
+  if (summary !== undefined) return NextResponse.json({ status: summary ? 'applied' : 'failed', kind: 'monthly_summary', month: summary?.month ?? null });
   // 200 even when we couldn't read it, so the mail relay doesn't retry forever; it's logged for the clinic.
-  return NextResponse.json({ status: result?.status, kind: parsed.kind, message: result?.message });
+  return NextResponse.json({ status: result?.status, kind: parsed?.kind, message: result?.message });
 }

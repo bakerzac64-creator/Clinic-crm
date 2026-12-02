@@ -2,8 +2,11 @@ import { CalGrid, CalList, CalToggles, groupByDay, parseSpan, parseView } from '
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dayKeyOf, dayOf, weekOf } from '@/lib/calendar';
 import { loadAppointments } from '@/lib/calendar-data';
+import { loadFollowUp } from '@/lib/followup';
+import { dateOnly, fullName } from '@/lib/format';
 import { loadDashboard, UTILISATION_GATE, type WeekMetrics } from '@/lib/dashboard';
 import { money, pct } from '@/lib/format';
+import type { MonthlySummaryRow, ThisMonth } from '@/lib/dashboard';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 
 export const dynamic = 'force-dynamic';
@@ -31,6 +34,68 @@ function Kpi({ title, pick, weeks, format }: { title: string; pick: (w: WeekMetr
   );
 }
 
+function Contact({ phone, first }: { phone: string | null; first: string }) {
+  if (!phone) return null;
+  const n = phone.replace(/\s+/g, '');
+  return (
+    <span className="fu-contact small">
+      <a href={`tel:${n}`} aria-label={`Call ${first}`}>Call</a>
+      <a href={`sms:${n}`} aria-label={`Text ${first}`}>Text</a>
+    </span>
+  );
+}
+
+function Change({ v, prevLabel }: { v: number | undefined; prevLabel: string }) {
+  if (v === undefined) return null;
+  const cls = v > 0 ? 'up' : v < 0 ? 'down' : '';
+  return <div className="delta"><span className={cls}>{v > 0 ? '▲' : v < 0 ? '▼' : '±'} {(Math.abs(v) * 100).toFixed(1)}%</span> on {prevLabel}</div>;
+}
+
+function Monthly({ m, thisMonth, showRevenue }: { m: MonthlySummaryRow | null; thisMonth: ThisMonth; showRevenue: boolean }) {
+  if (!m) {
+    return (
+      <div className="card" style={{ marginBottom: 14 }}>
+        <h3>Month on month</h3>
+        <p className="small muted">Forward Fresha’s “Monthly summary” email to your CRM email address, or paste it on the <a href="/import">Fresha import</a> page. Its figures become the baseline here, with the change on the month before.</p>
+      </div>
+    );
+  }
+  const month = new Date(m.month);
+  const label = new Intl.DateTimeFormat('en-AU', { month: 'long', timeZone: 'UTC' }).format(month);
+  const prevLabel = new Intl.DateTimeFormat('en-AU', { month: 'long', timeZone: 'UTC' }).format(new Date(Date.UTC(month.getUTCFullYear(), month.getUTCMonth() - 1, 1)));
+  const channels = Object.entries(m.sales_by_channel ?? {}).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
+  const totalCh = channels.reduce((a, [, c]) => a + c, 0);
+  return (
+    <div className="card" style={{ marginBottom: 14 }}>
+      <div className="page-head" style={{ marginBottom: 8 }}>
+        <div>
+          <h3 style={{ margin: 0 }}>{label}, from Fresha’s monthly summary</h3>
+          <p className="small muted" style={{ margin: 0 }}>Changes are on {prevLabel}, as Fresha reports them.</p>
+        </div>
+      </div>
+      <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 12 }}>
+        {showRevenue && <div className="kpi"><div className="label">Sales</div><div className="value" style={{ fontSize: 22 }}>{money(m.sales_cents)}</div><Change v={m.changes.sales} prevLabel={prevLabel} /></div>}
+        <div className="kpi"><div className="label">Appointments</div><div className="value" style={{ fontSize: 22 }}>{m.appointments ?? '—'}</div><Change v={m.changes.appointments} prevLabel={prevLabel} /></div>
+        {showRevenue && <div className="kpi"><div className="label">Average sale</div><div className="value" style={{ fontSize: 22 }}>{money(m.avg_sale_cents)}</div><Change v={m.changes.avgSale} prevLabel={prevLabel} /></div>}
+        <div className="kpi"><div className="label">Occupancy</div><div className="value" style={{ fontSize: 22 }}>{pct(m.occupancy)}</div><Change v={m.changes.occupancy} prevLabel={prevLabel} /></div>
+        <div className="kpi"><div className="label">Clients</div><div className="value" style={{ fontSize: 22 }}>{m.clients ?? '—'}</div>
+          <div className="delta">{m.new_clients ?? '?'} new · {m.returning_clients ?? '?'} returning</div><Change v={m.changes.clients} prevLabel={prevLabel} /></div>
+      </div>
+      {showRevenue && channels.length > 0 && (
+        <p className="small muted" style={{ marginTop: 10 }}>
+          Sales by channel: {channels.map(([k, c]) => `${k} ${Math.round((c / totalCh) * 100)}%`).join(' · ')}
+        </p>
+      )}
+      {m.appointments ? (
+        <p className="small" style={{ marginTop: 6 }}>
+          <strong>{thisMonth.label} so far</strong> (day {thisMonth.dayOfMonth} of {thisMonth.daysInMonth}): {thisMonth.done} appointments done and {thisMonth.ahead} booked ahead,
+          against {m.appointments} in all of {label}. Doubling means {m.appointments * 2} a month.
+        </p>
+      ) : null}
+    </div>
+  );
+}
+
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ cal?: string; span?: string }> }) {
   const s = await requireClinicUser('dashboard.view');
   const tz = s.clinic.timezone;
@@ -39,15 +104,19 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const calSpan = parseSpan(q.span, 'day');
   const todayKey = dayKeyOf(new Date(), tz);
   const calDays = calSpan === 'day' ? [dayOf(tz).day] : weekOf(tz).days;
-  const [d, appts] = await tenantDb(s, async (db) => [
+  const canContact = s.permissions.has('clients.contact_details');
+  const [d, appts, fu] = await tenantDb(s, async (db) => [
     await loadDashboard(db, tz),
-    await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, s.permissions.has('clients.contact_details')),
+    await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, canContact),
+    await loadFollowUp(db, tz, canContact),
   ] as const);
+  const dayName = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(at);
+  const hour = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, hour: 'numeric' }).format(at).replace(' ', '').toLowerCase();
+  const freeTotal = fu.freeDays.reduce((a, x) => a + x.freeHours, 0);
   const byDay = groupByDay(calDays, appts);
   const showRevenue = s.permissions.has('revenue.view');
   const [thisWeek] = d.weeks;
   const util = thisWeek.utilisation ?? 0;
-  const maxLeads = Math.max(1, ...d.leadsBySource.map((l) => l.count));
   const stageCount = (st: LifecycleStage) => d.lifecycle.find((l) => l.stage === st)?.count ?? 0;
   const pp = (n: number) => `${(n * 100).toFixed(0)} pts`;
   const int = (n: number) => String(Math.round(n));
@@ -58,6 +127,64 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
         <div>
           <h1>Dashboard</h1>
           <p className="muted small">Calendar weeks Monday to Sunday, {s.clinic.timezone.replace('_', ' ')} time. Bookings ahead count toward this week.</p>
+        </div>
+      </div>
+
+      <div className="card" id="follow-up" style={{ marginBottom: 14 }}>
+        <h3>Follow up</h3>
+        <div className="fu-grid">
+          <section>
+            <h4>Due back <span className="badge grey">{fu.dueBackTotal}</span></h4>
+            <p className="small muted">Past their usual gap between visits, with nothing booked.</p>
+            {fu.dueBack.length === 0 && <p className="small muted">Nobody right now.</p>}
+            {fu.dueBack.map((c) => (
+              <div className="fu-row" key={c.id}>
+                <div>
+                  <a href={`/clients/${c.id}`}><strong>{fullName(c)}</strong></a>{' '}
+                  {c.credits_left > 0 && <span className="badge">{c.credits_left} pack left</span>}
+                  <div className="small muted">
+                    Last visit {c.days_since} days ago · {c.visits === 1 ? 'one visit' : `usually every ${c.usual_gap} days`}
+                  </div>
+                </div>
+                <Contact phone={c.phone} first={c.first_name} />
+              </div>
+            ))}
+            {fu.dueBackTotal > fu.dueBack.length && <p className="small muted">and {fu.dueBackTotal - fu.dueBack.length} more, most recent first</p>}
+          </section>
+          <section>
+            <h4>Unused pack sessions <span className="badge grey">{fu.packsTotal.credits}</span></h4>
+            <p className="small muted">
+              {fu.packsTotal.clients} client{fu.packsTotal.clients === 1 ? '' : 's'} with sessions left and nothing booked
+              {showRevenue && fu.packsTotal.valueCents > 0 ? ` (${money(fu.packsTotal.valueCents)} prepaid)` : ''}.
+            </p>
+            {fu.packs.length === 0 && <p className="small muted">None.</p>}
+            {fu.packs.map((p) => (
+              <div className="fu-row" key={p.client_id}>
+                <div>
+                  <a href={`/clients/${p.client_id}`}><strong>{fullName(p)}</strong></a>{' '}
+                  <span className="badge">{p.credits_left} left</span>
+                  <div className="small muted">
+                    {p.expires_at ? `Expires ${dateOnly(p.expires_at, tz)}` : 'No expiry'}
+                    {p.last_at ? ` · last visit ${dateOnly(p.last_at, tz)}` : ' · not used yet'}
+                  </div>
+                </div>
+                <Contact phone={p.phone} first={p.first_name} />
+              </div>
+            ))}
+          </section>
+          <section>
+            <h4>Empty slots, next 7 days <span className="badge grey">{freeTotal} h</span></h4>
+            <p className="small muted">Free chamber-hours to fill from the lists on the left.</p>
+            {fu.freeDays.filter((x) => x.freeHours > 0).map((x) => (
+              <div className="fu-row" key={x.key}>
+                <div>
+                  <a href={`/calendar?view=grid&span=day&date=${x.key}`}><strong>{x.key === todayKey ? 'Today' : dayName(x.start)}</strong></a>{' '}
+                  <span className="small muted">{x.freeHours} free</span>
+                  <div className="small muted">{x.slots.slice(0, 6).map((sl) => `${hour(sl.at)}${sl.free > 1 ? ` ×${sl.free}` : ''}`).join(', ')}{x.slots.length > 6 ? ', …' : ''}</div>
+                </div>
+              </div>
+            ))}
+          </section>
         </div>
       </div>
 
@@ -75,6 +202,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           ? <CalGrid days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} hourPx={40} />
           : <CalList days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} single={calSpan === 'day'} />}
       </div>
+
+      <Monthly m={d.monthly.latest} thisMonth={d.monthly.thisMonth} showRevenue={showRevenue} />
 
       <div className="grid grid-4" style={{ marginBottom: 14 }}>
         <div className="card kpi">
@@ -131,15 +260,19 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
               </tr>
             </tbody>
           </table>
-          <h3 style={{ marginTop: 16 }}>New leads by source</h3>
-          {d.leadsBySource.length === 0 && <p className="muted small">No leads in the last 8 weeks.</p>}
-          {d.leadsBySource.map((l) => (
-            <div className="bar-row" key={l.source}>
-              <span>{l.source}</span>
-              <div><div className="bar" style={{ width: `${(l.count / maxLeads) * 100}%` }} /></div>
-              <span className="num">{l.count}</span>
-            </div>
-          ))}
+          <h3 style={{ marginTop: 16 }}>How new clients heard about you, last 8 weeks</h3>
+          {d.newClientSources.length === 0 && <p className="muted small">No new clients in the last 8 weeks.</p>}
+          {d.newClientSources.length > 0 && (
+            <table>
+              <thead><tr><th>Source</th><th className="num">New</th><th className="num">Came in</th><th className="num">Bought pack</th></tr></thead>
+              <tbody>
+                {d.newClientSources.map((r) => (
+                  <tr key={r.source}><td>{r.source}</td><td className="num">{r.clients}</td><td className="num">{r.visited}</td><td className="num">{r.boughtPack}</td></tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+          <p className="small muted" style={{ marginTop: 6 }}>From “How did you hear about us?” on the website form and client records. Ask phone and walk-in clients too.</p>
         </div>
 
         <div className="card">

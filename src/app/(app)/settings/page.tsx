@@ -1,7 +1,8 @@
 import { IDLE_TIMEOUT_HOURS, requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dateTime } from '@/lib/format';
 import { ROLE_LABELS, type Role } from '@/lib/permissions';
-import { revokeSessionAction } from './actions';
+import { ActionForm } from '@/components/ActionForm';
+import { revokeSessionAction, saveLocationAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -10,7 +11,7 @@ export default async function SettingsPage() {
   const isOwner = s.permissions.has('staff.manage');
   const tz = s.clinic.timezone;
 
-  const { staff, sessions } = await tenantDb(s, async (db) => {
+  const { staff, sessions, locations } = await tenantDb(s, async (db) => {
     const staff = await db.query<{ user_id: string; name: string; email: string; role: Role; mfa_enabled: boolean; status: string }>(
       `SELECT u.id AS user_id, u.name, u.email, m.role, u.mfa_enabled, m.status
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.clinic_id = $1 ORDER BY m.role, u.name`,
@@ -25,7 +26,10 @@ export default async function SettingsPage() {
        ORDER BY se.last_seen_at DESC`,
       [userIds, IDLE_TIMEOUT_HOURS],
     );
-    return { staff, sessions };
+    const locations = await db.query<{ id: string; name: string; address: string | null; parking: string | null }>(
+      `SELECT id, name, address, parking FROM locations ORDER BY created_at`,
+    );
+    return { staff, sessions, locations };
   });
 
   return (
@@ -53,6 +57,22 @@ export default async function SettingsPage() {
           </p>
           <p className="small muted">Sessions end after {IDLE_TIMEOUT_HOURS} hours without activity. Two-factor is required for owners and managers.</p>
         </div>
+
+        {s.permissions.has('settings.manage') && locations.map((l) => (
+          <div className="card" key={l.id} id="parking">
+            <h3>{locations.length > 1 ? l.name : 'Address and parking'}</h3>
+            <ActionForm action={saveLocationAction} submitLabel="Save" pendingLabel="Saving…">
+              <input type="hidden" name="id" value={l.id} />
+              <div className="field"><label>Address</label><input name="address" defaultValue={l.address ?? ''} maxLength={200} /></div>
+              <div className="field">
+                <label>Parking directions</label>
+                <textarea name="parking" defaultValue={l.parking ?? ''} maxLength={200} rows={3}
+                          placeholder="e.g. Two free customer bays behind the building, entry from the side lane. Street parking is 2-hour metered." />
+                <div className="small muted">Added to booking confirmations and reminders, and shown on the “what to expect” page. Up to 200 characters.</div>
+              </div>
+            </ActionForm>
+          </div>
+        ))}
 
         <div className="card table-wrap">
           <h3>Staff</h3>
