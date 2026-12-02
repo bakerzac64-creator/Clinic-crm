@@ -1,4 +1,7 @@
+import { CalGrid, CalList, CalToggles, groupByDay, parseSpan, parseView } from '@/components/CalendarViews';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { dayKeyOf, dayOf, weekOf } from '@/lib/calendar';
+import { loadAppointments } from '@/lib/calendar-data';
 import { loadDashboard, UTILISATION_GATE, type WeekMetrics } from '@/lib/dashboard';
 import { money, pct } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
@@ -28,9 +31,19 @@ function Kpi({ title, pick, weeks, format }: { title: string; pick: (w: WeekMetr
   );
 }
 
-export default async function DashboardPage() {
+export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ cal?: string; span?: string }> }) {
   const s = await requireClinicUser('dashboard.view');
-  const d = await tenantDb(s, (db) => loadDashboard(db, s.clinic.timezone));
+  const tz = s.clinic.timezone;
+  const q = await searchParams;
+  const calView = parseView(q.cal, 'grid');
+  const calSpan = parseSpan(q.span, 'day');
+  const todayKey = dayKeyOf(new Date(), tz);
+  const calDays = calSpan === 'day' ? [dayOf(tz).day] : weekOf(tz).days;
+  const [d, appts] = await tenantDb(s, async (db) => [
+    await loadDashboard(db, tz),
+    await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, s.permissions.has('clients.contact_details')),
+  ] as const);
+  const byDay = groupByDay(calDays, appts);
   const showRevenue = s.permissions.has('revenue.view');
   const [thisWeek] = d.weeks;
   const util = thisWeek.utilisation ?? 0;
@@ -46,6 +59,21 @@ export default async function DashboardPage() {
           <h1>Dashboard</h1>
           <p className="muted small">Calendar weeks Monday to Sunday, {s.clinic.timezone.replace('_', ' ')} time. Bookings ahead count toward this week.</p>
         </div>
+      </div>
+
+      <div className="card cal-snapshot" id="today" style={{ marginBottom: 14 }}>
+        <div className="page-head" style={{ marginBottom: 10 }}>
+          <div>
+            <h3 style={{ margin: 0 }}>{calSpan === 'day' ? 'Today' : 'This week'}</h3>
+            <p className="muted small" style={{ margin: 0 }}>
+              {appts.length} appointment{appts.length === 1 ? '' : 's'} · <a href={`/calendar?view=${calView}&span=${calSpan}`}>Open calendar</a>
+            </p>
+          </div>
+          <CalToggles view={calView} span={calSpan} href={(v, sp) => `/dashboard?cal=${v}&span=${sp}`} />
+        </div>
+        {calView === 'grid'
+          ? <CalGrid days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} hourPx={40} />
+          : <CalList days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} single={calSpan === 'day'} />}
       </div>
 
       <div className="grid grid-4" style={{ marginBottom: 14 }}>

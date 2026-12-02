@@ -46,3 +46,66 @@ export function dayKeyOf(at: Date, tz: string): string {
   const z = utcToZonedParts(at, tz);
   return keyOf(z.y, z.m, z.d);
 }
+
+export type DayView = { day: Day; prev: string; next: string; today: string };
+
+/** The day `dayKey` (YYYY-MM-DD), or today in `tz`, with the days either side. */
+export function dayOf(tz: string, dayKey?: string | null, now = new Date()): DayView {
+  const t = utcToZonedParts(now, tz);
+  let { y, m, d } = t;
+  const match = dayKey?.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  if (match && !Number.isNaN(Date.UTC(+match[1], +match[2] - 1, +match[3]))) {
+    const n = addDays(+match[1], +match[2], +match[3], 0); // normalises 2026-02-30 and the like
+    ({ y, m, d } = n);
+  }
+  const b = addDays(y, m, d, 1);
+  const p = addDays(y, m, d, -1);
+  return {
+    day: { key: keyOf(y, m, d), y, m, d, start: zonedTimeToUtc(y, m, d, 0, 0, tz), end: zonedTimeToUtc(b.y, b.m, b.d, 0, 0, tz) },
+    prev: keyOf(p.y, p.m, p.d), next: keyOf(b.y, b.m, b.d), today: keyOf(t.y, t.m, t.d),
+  };
+}
+
+// ── Time grid: where each appointment sits ──
+
+/** Minutes after local midnight, in `tz` (wall-clock time, so daylight-saving days still line up). */
+export function minuteOfDay(at: Date, tz: string): number {
+  const z = utcToZonedParts(at, tz);
+  return z.h * 60 + z.min;
+}
+
+export type Placed<T> = { item: T; top: number; height: number; lane: number; lanes: number };
+
+/**
+ * Places one day's appointments on the grid. Overlapping ones (two chambers at
+ * once) sit side by side: each gets a lane, and every appointment in an
+ * overlapping group shares the group's lane count. Minutes are from local midnight.
+ */
+export function layoutDay<T>(items: T[], startMin: (t: T) => number, endMin: (t: T) => number): Placed<T>[] {
+  const sorted = items
+    .map((item) => ({ item, s: startMin(item), e: Math.max(endMin(item), startMin(item) + 15) }))
+    .sort((a, b) => a.s - b.s || b.e - a.e);
+  const out: Placed<T>[] = [];
+  let group: (Placed<T> & { e: number })[] = [];
+  let groupEnd = -1;
+  const close = () => { const n = Math.max(0, ...group.map((g) => g.lane + 1)); for (const g of group) out.push({ item: g.item, top: g.top, height: g.height, lane: g.lane, lanes: n }); group = []; };
+  for (const x of sorted) {
+    if (x.s >= groupEnd) { close(); groupEnd = -1; }
+    const busy = new Set(group.filter((g) => g.e > x.s).map((g) => g.lane));
+    let lane = 0;
+    while (busy.has(lane)) lane++;
+    group.push({ item: x.item, top: x.s, height: x.e - x.s, lane, lanes: 0, e: x.e });
+    groupEnd = Math.max(groupEnd, x.e);
+  }
+  close();
+  return out;
+}
+
+/** Hours the grid shows: 7 am to 7 pm, stretched to fit anything earlier or later. */
+export function gridHours(mins: { start: number; end: number }[], from = 7, to = 19): { from: number; to: number } {
+  for (const m of mins) {
+    from = Math.min(from, Math.floor(m.start / 60));
+    to = Math.max(to, Math.min(24, Math.ceil(m.end / 60)));
+  }
+  return { from, to };
+}
