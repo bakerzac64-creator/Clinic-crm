@@ -42,7 +42,8 @@ export type AuditAction =
   | 'review.deleted'
   | 'session_page.changed'
   | 'clinic.settings_changed'
-  | 'export.run';
+  | 'export.run'
+  | 'assistant.asked';
 
 /**
  * Append-only audit trail. Pass clinicId = null for platform-level events
