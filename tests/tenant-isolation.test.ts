@@ -158,7 +158,7 @@ d('Fresha import into the database', () => {
       const a2 = await importFreshaAppointments(db, hbot, appts.rows);
       expect(a2).toMatchObject({ created: 0, updated: 3, newClients: 0 });
       const newcomer = await db.one<{ lifecycle_stage: string }>(`SELECT lifecycle_stage FROM clients WHERE first_name = 'Brand New' AND last_name = 'Person'`);
-      expect(newcomer?.lifecycle_stage).toBe('first_booking'); // booked ahead, never visited
+      expect(newcomer?.lifecycle_stage).toBe('first_booking'); // booked ahead (2036 in the fixture, so it stays ahead), never visited
     });
   });
 
