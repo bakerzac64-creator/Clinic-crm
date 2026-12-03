@@ -23,6 +23,7 @@ export async function sendEnquiryAction(_prev: ActionResult, form: FormData): Pr
     saveEnquiry(db, { clinicId: w.clinic_id, clinicName: w.clinic_name, widgetId: w.widget_id }, {
       firstName: str(form, 'first_name'), lastName: str(form, 'last_name'), phone: str(form, 'phone'), email: str(form, 'email'),
       interest: str(form, 'interest').slice(0, 100), heardFrom: str(form, 'heard_from'), message: str(form, 'message'), marketingConsent: form.get('marketing') === 'on',
+      callConsent: form.get('ai_call') === 'on',
       pageUrl: str(form, 'page') || null, referrer: str(form, 'ref') || null, ip,
     }),
   );

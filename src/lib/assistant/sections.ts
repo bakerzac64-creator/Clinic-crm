@@ -68,10 +68,13 @@ The CRM sits beside the clinic's booking system (Fresha for now). Bookings and p
 - "Add client" creates a record by hand. Ask "How did you hear about us" and pick the answer; it feeds the dashboard's source report.
 - A client's page shows contact details (if your role allows), source, tags, notes, bookings, packs, messages and consent. Notes must be non-clinical: the screen warns on clinical wording.
 - Duplicates are matched on mobile number and email.
+- "Calls about their enquiry" on a client's page shows whether they said yes to a call (with the exact wording and when). "They asked not to be called" records an opt-out, which stops all calls at once.
 
 ## Lead pipeline
 - Website enquiries and manual leads land in the first stage. The buttons on each lead card move it back or forward a stage, or mark it lost; won and lost stages close it.
 - The lead follow-up automation texts on day 1 and day 3 and then creates a task for the owner.
+- "Can call" on a lead card means they ticked the optional website box saying they're happy to be called about their enquiry, possibly by an AI assistant (never pre-ticked). "Don't call" means they asked not to be called. "Only people we can call" at the top filters the board to "Can call".
+- Calls must only be about their enquiry, weekdays 9am to 8pm or Saturday 9am to 5pm (no Sundays or national public holidays). An AI caller must say it's an AI and offer a person.
 
 ## Messages
 - Every automated SMS or email shows here. Drafts made by automations in approval mode wait as "pending approval": read, approve or reject each one.

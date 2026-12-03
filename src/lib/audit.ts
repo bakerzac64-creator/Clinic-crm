@@ -13,6 +13,8 @@ export type AuditAction =
   | 'client.updated'
   | 'lead.created'
   | 'lead.stage_changed'
+  | 'call_consent.granted'
+  | 'call_consent.withdrawn'
   | 'import.fresha_clients'
   | 'import.fresha_appointments'
   | 'inbound_email.processed'

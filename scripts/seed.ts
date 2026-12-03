@@ -301,6 +301,25 @@ for (let i = 0; i < 6; i++) {
     [hbot, c.id, stageIds[i < 4 ? 'New enquiry' : 'Contacted'], source, created]);
 }
 
+// Call consent on some open leads (no rand() here, so the rest of the demo stays the same).
+{
+  const open = await q<{ client_id: string; created_at: Date }>(
+    `SELECT l.client_id, l.created_at FROM leads l JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id JOIN clients c ON c.id = l.client_id
+     WHERE l.clinic_id = $1 AND NOT ps.is_won AND NOT ps.is_lost AND c.phone_e164 IS NOT NULL ORDER BY l.created_at DESC`, [hbot],
+  );
+  const wording = 'I’m happy for Hyperbaric O2 Health (Demo) to call me about this enquiry. The call may be from an AI assistant, and I can ask for a person or say no to calls at any time.';
+  for (const [i, l] of open.entries()) {
+    if (i % 2 === 1) continue;
+    await q(`INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at)
+             VALUES ($1, $2, 'phone', 'enquiry_call', 'granted', $3, 'form', $4)`, [hbot, l.client_id, wording, l.created_at]);
+    if (i === 4) {
+      await q(`INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at, withdrawn_at)
+               VALUES ($1, $2, 'phone', 'enquiry_call', 'withdrawn', 'Recorded by staff: asked not to be called', 'staff', $3, $3)`,
+        [hbot, l.client_id, new Date(l.created_at.getTime() + DAY)]);
+    }
+  }
+}
+
 // Lifecycle from bookings (same rules the app uses).
 const lc = await q<{ id: string; completed: number; upcoming: number; last_visit_at: Date | null }>(
   `SELECT c.id, count(b.*) FILTER (WHERE b.status = 'completed')::int AS completed,
