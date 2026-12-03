@@ -5,6 +5,7 @@
  */
 import { createHmac, timingSafeEqual } from 'node:crypto';
 import { audit } from '../audit';
+import { CALL_CONSENT_WORDING, recordCallConsent } from '../calls';
 import { findClinicalWording } from '../clinical';
 import type { Db } from '../db';
 import { findClient } from '../fresha/import';
@@ -62,7 +63,10 @@ export type Enquiry = {
   firstName: string; lastName: string; phone: string; email: string; interest: string; message: string;
   /** "How did you hear about us?" One of HEARD_FROM, or blank. */
   heardFrom?: string;
-  marketingConsent: boolean; pageUrl: string | null; referrer: string | null; ip: string | null;
+  marketingConsent: boolean;
+  /** Ticked “happy to be called about this enquiry (maybe by an AI assistant)”. Never pre-ticked. */
+  callConsent?: boolean;
+  pageUrl: string | null; referrer: string | null; ip: string | null;
 };
 
 export type EnquiryResult =
@@ -76,6 +80,7 @@ export function validateEnquiry(e: Enquiry): string | null {
   if (!e.phone.trim() && !e.email.trim()) return 'Please add a mobile number or email so we can reply.';
   if (e.phone.trim() && !normalizeAuPhone(e.phone)) return 'That phone number doesn’t look right.';
   if (e.email.trim() && !normalizeEmail(e.email)) return 'That email address doesn’t look right.';
+  if (e.callConsent && !e.phone.trim()) return 'Please add a mobile number so we can call you, or untick the call box.';
   if (e.message.length > MAX_MESSAGE) return `Please keep your message under ${MAX_MESSAGE} characters.`;
   return null;
 }
@@ -101,6 +106,7 @@ export async function saveEnquiry(
   const message = clinical.length ? null : e.message.trim() || null;
   const wording = CONSENT_WORDING(w.clinicName);
   const heardFrom = asHeardFrom(e.heardFrom);
+  const callWording = CALL_CONSENT_WORDING(w.clinicName);
 
   const sub = await db.one<{ id: string }>(
     `INSERT INTO form_submissions (clinic_id, widget_id, page_url, utm, referrer, payload, consent_snapshot, ip_hash)
@@ -108,7 +114,8 @@ export async function saveEnquiry(
     [w.clinicId, w.widgetId, e.pageUrl?.slice(0, 500) ?? null, utmFrom(e.pageUrl), e.referrer?.slice(0, 500) ?? null,
      { first_name: e.firstName.trim(), last_name: e.lastName.trim() || null, phone, email, interest: e.interest.trim() || null,
        heard_from: heardFrom, message, message_removed: clinical.length > 0 },
-     { marketing: e.marketingConsent, wording: e.marketingConsent ? wording : null }, hash],
+     { marketing: e.marketingConsent, wording: e.marketingConsent ? wording : null,
+       call: !!e.callConsent, call_wording: e.callConsent ? callWording : null }, hash],
   );
 
   let clientId = await findClient(db, { email, phoneE164 });
@@ -157,6 +164,11 @@ export async function saveEnquiry(
         [w.clinicId, clientId, channel, wording],
       );
     }
+  }
+
+  // Only a tick adds call consent. An unticked box doesn't undo an earlier “yes” or “don't call”.
+  if (e.callConsent && phoneE164) {
+    await recordCallConsent(db, { clinicId: w.clinicId, clientId, granted: true, wording: callWording, via: 'form' });
   }
 
   const about = e.interest.trim() ? ` about ${e.interest.trim()}` : '';

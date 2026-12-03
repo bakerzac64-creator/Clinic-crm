@@ -1,4 +1,5 @@
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { CALL_STATUS_LABELS, CALL_STATUS_SQL, type CallStatus } from '@/lib/calls';
 import { fullName } from '@/lib/format';
 import { moveLeadAction } from './actions';
 
@@ -12,9 +13,11 @@ function age(d: Date) {
   return days === 0 ? 'today' : days === 1 ? '1 day' : `${days} days`;
 }
 
-export default async function PipelinePage({ searchParams }: { searchParams: Promise<{ closed?: string }> }) {
+export default async function PipelinePage({ searchParams }: { searchParams: Promise<{ closed?: string; call?: string }> }) {
   const s = await requireClinicUser('leads.read');
-  const showClosed = (await searchParams).closed === '1';
+  const sp = await searchParams;
+  const showClosed = sp.closed === '1';
+  const callOnly = sp.call === '1';
   const canWrite = s.permissions.has('leads.write');
   const canSeeContact = s.permissions.has('clients.contact_details');
 
@@ -26,6 +29,7 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
       id: string; pipeline_stage_id: string; source: string | null; stage_changed_at: Date; created_at: Date;
       client_id: string; first_name: string; last_name: string | null; partner: string | null; lost_reason: string | null;
       phone: string | null; email: string | null; interest: string | null; note: string | null; note_removed: boolean;
+      call_status: CallStatus;
     }>(
       // The note is their latest website message, or the client notes for leads added by hand.
       `SELECT l.id, l.pipeline_stage_id, l.source, l.stage_changed_at, l.created_at, l.lost_reason,
@@ -33,19 +37,25 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
               CASE WHEN $2 THEN c.phone END AS phone, CASE WHEN $2 THEN c.email END AS email,
               fs.payload->>'interest' AS interest,
               coalesce(fs.payload->>'message', c.notes) AS note,
-              coalesce((fs.payload->>'message_removed')::boolean, false) AS note_removed
+              coalesce((fs.payload->>'message_removed')::boolean, false) AS note_removed,
+              ${CALL_STATUS_SQL} AS call_status
        FROM leads l JOIN clients c ON c.id = l.client_id
        LEFT JOIN referral_partners rp ON rp.id = c.referral_partner_id
        LEFT JOIN LATERAL (SELECT payload FROM form_submissions f WHERE f.client_id = c.id ORDER BY f.created_at DESC LIMIT 1) fs ON true
        JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id
        WHERE c.deleted_at IS NULL
          AND ($1 OR NOT (ps.is_won OR ps.is_lost) OR l.stage_changed_at > now() - interval '14 days')
+         AND (NOT $3 OR ${CALL_STATUS_SQL} = 'can_call')
        ORDER BY l.stage_changed_at`,
-      [showClosed, canSeeContact],
+      [showClosed, canSeeContact, callOnly],
     );
     return { stages, leads };
   });
 
+  const link = (p: { closed?: boolean; call?: boolean }) => {
+    const q = new URLSearchParams({ ...(p.closed && { closed: '1' }), ...(p.call && { call: '1' }) }).toString();
+    return q ? `/pipeline?${q}` : '/pipeline';
+  };
   const open = stages.filter((st) => !st.is_lost);
   const lost = stages.find((st) => st.is_lost);
 
@@ -56,7 +66,12 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
           <h1>Lead pipeline</h1>
           <p className="muted small">
             {showClosed ? 'Showing all leads.' : 'Won and lost leads drop off after 14 days.'}{' '}
-            <a href={showClosed ? '/pipeline' : '/pipeline?closed=1'}>{showClosed ? 'Hide old closed leads' : 'Show all'}</a>
+            <a href={link({ closed: !showClosed, call: callOnly })}>{showClosed ? 'Hide old closed leads' : 'Show all'}</a>
+          </p>
+          <p className="muted small">
+            {callOnly
+              ? <>Showing only people who said yes to a call about their enquiry. <a href={link({ closed: showClosed })}>Show everyone</a></>
+              : <a href={link({ closed: showClosed, call: true })}>Only people we can call</a>}
           </p>
         </div>
         {s.permissions.has('clients.write') && <a className="btn" href="/clients/new">Add enquiry</a>}
@@ -79,6 +94,14 @@ export default async function PipelinePage({ searchParams }: { searchParams: Pro
                   <div className="small muted">
                     {l.partner ? `Referred by ${l.partner}` : (l.source ?? 'Unknown source')} · in stage {age(l.stage_changed_at)}
                   </div>
+                  {l.call_status !== 'not_asked' && (
+                    <div className="small">
+                      <span
+                        className={`badge ${l.call_status === 'can_call' ? '' : 'grey'}`}
+                        title={l.call_status === 'can_call' ? 'Said yes to a call about their enquiry (may be from an AI assistant)' : undefined}
+                      >{CALL_STATUS_LABELS[l.call_status]}</span>
+                    </div>
+                  )}
                   {l.lost_reason && <div className="small muted">Lost: {l.lost_reason}</div>}
                   {(l.phone || l.email) && (
                     <div className="lead-contact small">

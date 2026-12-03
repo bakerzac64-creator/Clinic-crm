@@ -1,11 +1,12 @@
 import { notFound } from 'next/navigation';
 import { ActionForm } from '@/components/ActionForm';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { CALL_STATUS_LABELS, callStatus } from '@/lib/calls';
 import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 import { recipeByKey } from '@/lib/messaging/recipes';
 import { HEARD_FROM } from '@/lib/sources';
-import { addLeadForClientAction, updateClientAction } from '../actions';
+import { addLeadForClientAction, setCallConsentAction, updateClientAction } from '../actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -21,7 +22,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     const client = await db.one<{
       id: string; first_name: string; last_name: string | null; phone: string | null; email: string | null;
       lifecycle_stage: LifecycleStage; source: string | null; referral_partner_id: string | null; tags: string[];
-      notes: string | null; last_visit_at: Date | null; created_at: Date; partner: string | null; source_system: string | null;
+      notes: string | null; last_visit_at: Date | null; phone_e164: string | null; created_at: Date; partner: string | null; source_system: string | null;
     }>(
       `SELECT c.*, rp.name AS partner FROM clients c LEFT JOIN referral_partners rp ON rp.id = c.referral_partner_id
        WHERE c.id = $1 AND c.deleted_at IS NULL`,
@@ -47,7 +48,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     );
     const consents = await db.query<{ channel: string; purpose: string; status: string; captured_via: string; captured_at: Date; wording_shown: string | null }>(
       `SELECT DISTINCT ON (channel, purpose) channel, purpose, status, captured_via, captured_at, wording_shown
-       FROM consents WHERE client_id = $1 ORDER BY channel, purpose, captured_at DESC`,
+       FROM consents WHERE client_id = $1 ORDER BY channel, purpose, captured_at DESC, created_at DESC`,
       [id],
     );
     const partners = await db.query<{ id: string; name: string }>('SELECT id, name FROM referral_partners ORDER BY name');
@@ -71,6 +72,8 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     pending_approval: 'Waiting for approval', queued: 'Approved, waiting to send', rejected: 'Not sent',
     sent: 'Sent', delivered: 'Delivered', failed: 'Failed', received: 'Reply',
   };
+  const call = consents.find((x) => x.channel === 'phone' && x.purpose === 'enquiry_call');
+  const callNow = callStatus(call, !!c.phone_e164);
   const show = (v: string | null) => (canContact ? (v ?? '—') : mask(v));
 
   return (
@@ -165,6 +168,34 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         </div>
 
         <div className="stack">
+          <div className="card">
+            <h3>Calls about their enquiry</h3>
+            <p className="small">
+              <span className={`badge ${callNow === 'can_call' ? '' : 'grey'}`}>{CALL_STATUS_LABELS[callNow]}</span>{' '}
+              <span className="muted">
+                {callNow === 'can_call' && 'They said yes to a call about their enquiry, which may be from an AI assistant.'}
+                {callNow === 'no_mobile' && 'They said yes to a call, but there’s no valid mobile on file.'}
+                {callNow === 'opted_out' && 'They asked not to be called. Nobody, person or AI, should call them.'}
+                {callNow === 'not_asked' && 'No answer yet. Only call if they asked you to.'}
+              </span>
+            </p>
+            {call && (
+              <p className="small muted">
+                {call.captured_via === 'form' ? 'Ticked on the website form' : call.captured_via === 'verbal' ? 'Told staff' : 'Recorded by staff'}
+                {' '}on {dateTime(call.captured_at, tz)}{call.wording_shown ? <>: “{call.wording_shown}”</> : null}
+              </p>
+            )}
+            {canWrite && (
+              <form action={setCallConsentAction} className="row" style={{ gap: 6 }}>
+                <input type="hidden" name="client_id" value={c.id} />
+                {callNow !== 'opted_out'
+                  ? <button className="small secondary" type="submit" name="granted" value="0">They asked not to be called</button>
+                  : <button className="small secondary" type="submit" name="granted" value="1">They said calls are OK again</button>}
+                {callNow === 'not_asked' && <button className="small secondary" type="submit" name="granted" value="1">They said a call is OK</button>}
+              </form>
+            )}
+          </div>
+
           <div className="card">
             <h3>Packs</h3>
             {packs.length === 0 ? <p className="muted small">No packs.</p> : (

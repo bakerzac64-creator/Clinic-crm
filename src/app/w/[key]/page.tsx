@@ -2,6 +2,7 @@ import { HEARD_FROM } from '@/lib/sources';
 import type { Metadata } from 'next';
 import { ActionForm } from '@/components/ActionForm';
 import { withTenant } from '@/lib/db';
+import { CALL_CONSENT_WORDING } from '@/lib/calls';
 import { CONSENT_WORDING, formToken } from '@/lib/website/intake';
 import { findWidget } from '@/lib/website/widget';
 import { sendEnquiryAction } from './actions';
@@ -84,6 +85,10 @@ export default async function WidgetPage({ params, searchParams }: {
           <textarea id="message" name="message" rows={3} maxLength={500} />
           <div className="small muted">Please don’t include health details here. We’ll talk about those with you directly.</div>
         </div>
+        <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
+          <input type="checkbox" name="ai_call" />
+          <span>{CALL_CONSENT_WORDING(w.clinic_name)} (optional)</span>
+        </label>
         <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 12 }}>
           <input type="checkbox" name="marketing" />
           <span>{CONSENT_WORDING(w.clinic_name)}</span>

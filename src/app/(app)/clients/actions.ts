@@ -5,6 +5,7 @@ import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/components/ActionForm';
 import { audit } from '@/lib/audit';
 import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { recordCallConsent } from '@/lib/calls';
 import { findClinicalWording } from '@/lib/clinical';
 import { findClient } from '@/lib/fresha/import';
 import { normalizeAuPhone, normalizeEmail } from '@/lib/phone';
@@ -113,4 +114,25 @@ export async function addLeadForClientAction(form: FormData) {
     await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'lead.created', entity: 'lead', entityId: l!.id, ip });
   });
   revalidatePath(`/clients/${clientId}`);
+}
+
+/** Staff record “please don't call me” (stops all calls), or that they said yes on the phone. */
+export async function setCallConsentAction(form: FormData) {
+  const s = await requireClinicUser('clients.write');
+  const id = str(form, 'client_id');
+  const granted = str(form, 'granted') === '1';
+  const { ip } = await requestMeta();
+  await tenantDb(s, async (db) => {
+    const c = await db.one<{ id: string }>(`SELECT id FROM clients WHERE id = $1 AND deleted_at IS NULL`, [id]);
+    if (!c) return;
+    await recordCallConsent(db, {
+      clinicId: s.clinic.id, clientId: id, granted, via: granted ? 'verbal' : 'staff',
+      wording: granted
+        ? `Recorded by ${s.user.name}: said they're happy to be called about their enquiry, possibly by an AI assistant`
+        : `Recorded by ${s.user.name}: asked not to be called`,
+    });
+    await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: granted ? 'call_consent.granted' : 'call_consent.withdrawn', entity: 'client', entityId: id, ip });
+  });
+  revalidatePath(`/clients/${id}`);
+  revalidatePath('/pipeline');
 }
