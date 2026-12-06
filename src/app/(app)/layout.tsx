@@ -13,6 +13,7 @@ const NAV: { href: string; label: string; perm?: Permission }[] = [
   { href: '/calendar', label: 'Calendar', perm: 'clients.read' },
   { href: '/clients', label: 'Clients', perm: 'clients.read' },
   { href: '/pipeline', label: 'Pipeline', perm: 'leads.read' },
+  { href: '/text-back', label: 'AI text-back', perm: 'settings.manage' },
   { href: '/messages', label: 'Messages', perm: 'automations.edit' },
   { href: '/automations', label: 'Automations', perm: 'automations.edit' },
   { href: '/reviews', label: 'Reviews', perm: 'reviews.manage' },

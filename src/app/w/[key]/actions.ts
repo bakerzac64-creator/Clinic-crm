@@ -1,10 +1,12 @@
 'use server';
 
+import { after } from 'next/server';
 import type { ActionResult } from '@/components/ActionForm';
 import { requestMeta } from '@/lib/auth/session';
 import { withTenant } from '@/lib/db';
 import { checkFormToken, saveEnquiry } from '@/lib/website/intake';
 import { findWidget } from '@/lib/website/widget';
+import { startEnquiryTextBack, systemDeps } from '@/lib/textback/engine';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '');
 
@@ -24,9 +26,15 @@ export async function sendEnquiryAction(_prev: ActionResult, form: FormData): Pr
       firstName: str(form, 'first_name'), lastName: str(form, 'last_name'), phone: str(form, 'phone'), email: str(form, 'email'),
       interest: str(form, 'interest').slice(0, 100), heardFrom: str(form, 'heard_from'), message: str(form, 'message'), marketingConsent: form.get('marketing') === 'on',
       callConsent: form.get('ai_call') === 'on',
+      smsConsent: form.get('sms_reply') === 'on',
       pageUrl: str(form, 'page') || null, referrer: str(form, 'ref') || null, ip,
     }),
   );
   if (!res.ok) return { error: res.error };
+  // Text them back within seconds, after the form has answered (the AI may take a few seconds).
+  if (form.get('sms_reply') === 'on') {
+    const { clientId } = res;
+    after(() => startEnquiryTextBack(w.clinic_id, clientId, systemDeps(w.clinic_id)).catch((e) => console.error('text-back start failed', e)));
+  }
   return { ok: `Thanks, ${str(form, 'first_name').trim()}! ${w.clinic_name} will be in touch soon.` };
 }

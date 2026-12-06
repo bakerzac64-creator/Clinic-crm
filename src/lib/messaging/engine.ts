@@ -53,7 +53,8 @@ function candidateSql(key: RecipeKey, delay: number, isLast: boolean): string {
                      ${due} AS due_at, ${base}
               FROM leads l JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id
               WHERE NOT ps.is_won AND NOT ps.is_lost AND ps.position <= 1
-                AND ${notBookedSince('l.created_at')} AND ${win(due)}`;
+                AND ${notBookedSince('l.created_at')} AND ${win(due)}
+                ${key === 'new_enquiry_reply' ? `AND NOT EXISTS (SELECT 1 FROM conversations cv WHERE cv.client_id = l.client_id) /* AI text-back already replied */` : ''}`;
     }
     case 'booking_confirmation':
     case 'reminder': {

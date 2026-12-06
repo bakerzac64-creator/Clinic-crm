@@ -7,6 +7,7 @@ import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 import { recipeByKey } from '@/lib/messaging/recipes';
 import { HEARD_FROM } from '@/lib/sources';
 import { addLeadForClientAction, setCallConsentAction, updateClientAction } from '../actions';
+import { setAiPausedAction, simulateClientTextAction, staffTextAction, stopTextsAction } from '../textback-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -55,7 +56,25 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     const messages = await db.query<{ id: string; channel: string; body: string; status: string; created_at: Date; recipe_key: string | null }>(
       `SELECT m.id, m.channel, m.body, m.status, m.created_at, a.recipe_key
        FROM messages m LEFT JOIN automation_runs r ON r.id = m.automation_run_id LEFT JOIN automations a ON a.id = r.automation_id
-       WHERE m.client_id = $1 ORDER BY m.created_at DESC LIMIT 20`,
+       WHERE m.client_id = $1 AND m.conversation_id IS NULL ORDER BY m.created_at DESC LIMIT 20`,
+      [id],
+    );
+    const conversation = await db.one<{ id: string; status: 'ai' | 'handoff' | 'closed'; handoff_reason: string | null; ai_paused_until: Date | null; created_at: Date }>(
+      `SELECT id, status, handoff_reason, ai_paused_until, created_at FROM conversations WHERE client_id = $1
+       ORDER BY (status <> 'closed') DESC, created_at DESC LIMIT 1`,
+      [id],
+    );
+    const texts = conversation ? await db.query<{ id: string; direction: 'in' | 'out'; body: string; status: string; author: string | null; flags: string[]; error: string | null; created_at: Date; staff: string | null }>(
+      `SELECT m.id, m.direction, m.body, m.status, m.author, m.flags, m.error, m.created_at, u.name AS staff
+       FROM messages m LEFT JOIN users u ON u.id = m.author_user_id
+       WHERE m.conversation_id = $1 ORDER BY m.created_at, m.id`,
+      [conversation.id],
+    ) : [];
+    const sms = await db.one<{ live: boolean; textback: boolean; opted_out: boolean }>(
+      `SELECT EXISTS (SELECT 1 FROM integrations WHERE type = 'mobile_message' AND status = 'connected') AS live,
+              EXISTS (SELECT 1 FROM textback_settings WHERE enabled) AS textback,
+              coalesce((SELECT status = 'withdrawn' FROM consents WHERE client_id = $1 AND channel = 'sms' AND purpose IN ('enquiry_sms','transactional')
+                        ORDER BY captured_at DESC, created_at DESC LIMIT 1), false) AS opted_out`,
       [id],
     );
     const enquiries = await db.query<{ id: string; created_at: Date; interest: string | null; message: string | null; removed: boolean; page_url: string | null; utm_source: string | null }>(
@@ -64,10 +83,21 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
        FROM form_submissions WHERE client_id = $1 ORDER BY created_at DESC LIMIT 10`,
       [id],
     );
-    return { client, bookings, packs, leads, consents, partners, messages, enquiries };
+    return { client, bookings, packs, leads, consents, partners, messages, enquiries, conversation, texts, sms: sms! };
   });
   if (!data) notFound();
-  const { client: c, bookings, packs, leads, consents, partners, messages, enquiries } = data;
+  const { client: c, bookings, packs, leads, consents, partners, messages, enquiries, conversation: conv, texts, sms } = data;
+  const aiPaused = !!conv?.ai_paused_until && new Date(conv.ai_paused_until) > new Date();
+  const convBadge: [string, string] = !conv ? ['', ''] : conv.status === 'closed' ? ['Closed', 'grey'] : conv.status === 'handoff' ? ['Needs a person', 'warn'] : aiPaused ? ['AI paused', 'grey'] : ['AI answering', ''];
+  const textMeta = (t: (typeof texts)[number]) => {
+    const who = t.direction === 'in' ? c.first_name : t.author === 'staff' ? (t.staff ?? 'Staff') : 'AI';
+    const state = t.direction === 'in' ? (t.flags.includes('from_web_form') ? 'from the website form' : '')
+      : t.status === 'rejected' ? (t.error ?? 'Not sent')
+      : t.status === 'failed' ? `Failed: ${t.error ?? ''}`
+      : t.flags.includes('test_mode') ? 'test only, not sent'
+      : t.status === 'delivered' ? 'delivered' : t.status === 'sent' ? 'sent' : t.status;
+    return `${who} · ${dateTime(t.created_at, tz)}${state ? ` · ${state}` : ''}`;
+  };
   const MSG_STATUS: Record<string, string> = {
     pending_approval: 'Waiting for approval', queued: 'Approved, waiting to send', rejected: 'Not sent',
     sent: 'Sent', delivered: 'Delivered', failed: 'Failed', received: 'Reply',
@@ -168,6 +198,55 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
         </div>
 
         <div className="stack">
+          {(conv || sms.opted_out) && (
+            <div className="card" id="texts">
+              <div className="row" style={{ justifyContent: 'space-between' }}>
+                <h3 style={{ margin: 0 }}>Texts</h3>
+                {conv && <span className={`badge ${convBadge[1]}`}>{convBadge[0]}</span>}
+              </div>
+              {sms.opted_out && <p className="small muted">They’ve opted out of texts. Nothing more will be sent.</p>}
+              {conv?.status === 'handoff' && conv.handoff_reason && <div className="notice warn" style={{ marginTop: 8 }}>Over to your team: {conv.handoff_reason}</div>}
+              {!sms.live && conv && <p className="small muted">Test mode: these texts weren’t really sent.</p>}
+              <div className="thread" style={{ marginTop: 8 }}>
+                {texts.map((t) => (
+                  <div key={t.id} className={`bubble ${t.direction === 'in' ? 'in' : t.status === 'rejected' ? 'held' : 'out'}`}>
+                    {t.body}
+                    <span className="meta">{textMeta(t)}</span>
+                  </div>
+                ))}
+              </div>
+              {canWrite && conv && conv.status !== 'closed' && !sms.opted_out && (
+                <div className="stack" style={{ gap: 8, marginTop: 10 }}>
+                  <ActionForm action={staffTextAction} submitLabel="Send text" pendingLabel="Sending…">
+                    <input type="hidden" name="conversation_id" value={conv.id} />
+                    <input type="hidden" name="client_id" value={c.id} />
+                    <div className="field"><textarea name="text" rows={2} maxLength={600} placeholder={`Reply to ${c.first_name} yourself (the AI then stays quiet for 24 hours)`} /></div>
+                  </ActionForm>
+                  <div className="row" style={{ gap: 6 }}>
+                    <ActionForm action={setAiPausedAction} submitLabel={conv.status === 'handoff' || aiPaused ? 'Let the AI answer again' : 'Pause the AI'} pendingLabel="Saving…">
+                      <input type="hidden" name="conversation_id" value={conv.id} />
+                      <input type="hidden" name="client_id" value={c.id} />
+                      <input type="hidden" name="paused" value={conv.status === 'handoff' || aiPaused ? '0' : '1'} />
+                    </ActionForm>
+                    <ActionForm action={stopTextsAction} submitLabel="They asked not to be texted" pendingLabel="Saving…">
+                      <input type="hidden" name="client_id" value={c.id} />
+                    </ActionForm>
+                  </div>
+                  {!sms.live && (
+                    <details>
+                      <summary className="small">Test: reply as {c.first_name}</summary>
+                      <div style={{ marginTop: 6 }}>
+                        <ActionForm action={simulateClientTextAction} submitLabel={`Send as ${c.first_name}`} pendingLabel="The AI is thinking…">
+                          <input type="hidden" name="client_id" value={c.id} />
+                          <div className="field"><input name="text" maxLength={600} placeholder="How much is a first session?" /></div>
+                        </ActionForm>
+                      </div>
+                    </details>
+                  )}
+                </div>
+              )}
+            </div>
+          )}
           <div className="card">
             <h3>Calls about their enquiry</h3>
             <p className="small">
