@@ -508,6 +508,38 @@ Give us a call and we'll do our best to fit you in.` }]);
   }
 }
 
+// Missed-call text-back: on, with a made-up Tendwise number (ACMA fictional range), and two
+// sample calls: a new caller the AI texted, and a private number that left a voicemail.
+{
+  await q(`UPDATE textback_settings SET missed_calls_enabled = true, forward_number = '+61755501234' WHERE clinic_id = $1`, [hbot]);
+  const stage = await one<{ id: string }>(`SELECT id FROM pipeline_stages WHERE clinic_id = $1 AND NOT is_won AND NOT is_lost ORDER BY position LIMIT 1`, [hbot]);
+  const at = new Date(now.getTime() - 5 * 3600_000);
+  const caller = await one<{ id: string }>(
+    `INSERT INTO clients (clinic_id, first_name, phone, phone_e164, source, created_at) VALUES ($1, 'New caller', '0491 570 156', '+61491570156', 'Phone call', $2) RETURNING id`, [hbot, at]);
+  const lead = await one<{ id: string }>(
+    `INSERT INTO leads (clinic_id, client_id, pipeline_stage_id, source, created_at, stage_changed_at) VALUES ($1, $2, $3, 'Missed call', $4, $4) RETURNING id`, [hbot, caller.id, stage.id, at]);
+  const conv = await one<{ id: string }>(
+    `INSERT INTO conversations (clinic_id, client_id, lead_id, trigger, status, booking_link_sent_at, created_at) VALUES ($1, $2, $3, 'missed_call', 'ai', $4, $4) RETURNING id`,
+    [hbot, caller.id, lead.id, at]);
+  const lines: [('in' | 'out'), string][] = [
+    ['out', 'Hi, sorry we missed your call! It’s the team at Hyperbaric O2 Health (Demo), via our automated assistant. How can we help? You can also book here: https://example.com/book/hyperbaric-demo Reply STOP to opt out.'],
+    ['in', 'Hi do you have anything Saturday morning? Its Jess'],
+    ['out', 'Hi Jess! We’re open Saturday 8am to 1pm. You can see the free times and book here: https://example.com/book/hyperbaric-demo'],
+  ];
+  for (const [j, [dir, text]] of lines.entries()) {
+    const t = new Date(at.getTime() + j * 90_000);
+    await q(`INSERT INTO messages (clinic_id, client_id, channel, direction, body, purpose, status, conversation_id, author, flags, created_at, sent_at)
+             VALUES ($1, $2, 'sms', $3, $4, 'transactional', $5, $6, $7, $8, $9, $9)`,
+      [hbot, caller.id, dir, text, dir === 'in' ? 'received' : 'sent', conv.id, dir === 'in' ? 'client' : 'ai', dir === 'in' ? [] : ['test_mode'], t]);
+  }
+  await q(`INSERT INTO missed_calls (clinic_id, call_sid, from_e164, client_id, conversation_id, outcome, created_at) VALUES ($1, 'CAdemo0001', '+61491570156', $2, $3, 'texted', $4)`,
+    [hbot, caller.id, conv.id, at]);
+  const pat = new Date(now.getTime() - 26 * 3600_000);
+  await q(`INSERT INTO missed_calls (clinic_id, call_sid, outcome, recording_seconds, voicemail_text, created_at) VALUES ($1, 'CAdemo0002', 'private', 14, $2, $3)`,
+    [hbot, 'Hi it’s Pat, just wanting to know if you do gift vouchers. Call me on oh four nine one five seven oh, three one one. Thanks.', pat]);
+  await q(`INSERT INTO tasks (clinic_id, title, origin, due_at) VALUES ($1, 'Missed call from a private number (voicemail: Pat, gift vouchers)', 'ai', $2)`, [hbot, pat]);
+}
+
 // Website form snippet for the demo clinic.
 await q(`INSERT INTO web_widgets (clinic_id, type, settings) VALUES ($1, 'form', $2)`, [hbot, {
   heading: 'Book your first session', intro: 'Questions first? Leave your details and we’ll call you back the same day.', show_reviews: true,

@@ -3,9 +3,12 @@ import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dateTime } from '@/lib/format';
 import { textbackAiConfigured } from '@/lib/textback/ai';
 import { hasPlaceholder, listFaqs } from '@/lib/textback/faq';
+import { fmtNumber, NEW_CALLER_NAME, OUTCOME_LABELS, type MissedOutcome } from '@/lib/textback/missed';
 import { loadSmsCredentials, webhookUrls } from '@/lib/textback/sms';
+import { forwardingCodes, twilioConfigured, voiceUrls } from '@/lib/textback/voice';
 import {
-  addStarterFaqsAction, connectSmsAction, deleteFaqAction, disconnectSmsAction, saveFaqAction, saveTextbackSettingsAction, sendTestSmsAction,
+  addStarterFaqsAction, connectSmsAction, deleteFaqAction, disconnectSmsAction, saveFaqAction, saveMissedCallsAction, saveTextbackSettingsAction,
+  sendTestSmsAction, simulateMissedCallAction,
 } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -14,7 +17,11 @@ export default async function TextBackPage() {
   const s = await requireClinicUser('settings.manage');
   const tz = s.clinic.timezone;
   const data = await tenantDb(s, async (db) => ({
-    settings: await db.one<{ enabled: boolean; sign_off: string | null; hours_text: string | null }>(`SELECT enabled, sign_off, hours_text FROM textback_settings`),
+    settings: await db.one<{ enabled: boolean; sign_off: string | null; hours_text: string | null; missed_calls_enabled: boolean; forward_number: string | null; voice_token: string | null }>(
+      `SELECT enabled, sign_off, hours_text, missed_calls_enabled, forward_number, voice_token FROM textback_settings`),
+    missed: await db.query<{ id: string; created_at: Date; from_e164: string | null; client_id: string | null; first_name: string | null; outcome: MissedOutcome; recording_sid: string | null; recording_seconds: number | null; voicemail_text: string | null }>(
+      `SELECT m.id, m.created_at, m.from_e164, m.client_id, c.first_name, m.outcome, m.recording_sid, m.recording_seconds, m.voicemail_text
+       FROM missed_calls m LEFT JOIN clients c ON c.id = m.client_id ORDER BY m.created_at DESC LIMIT 12`),
     bookingUrl: (await db.one<{ u: string | null }>(`SELECT nullif(brand->>'booking_url', '') AS u FROM clinics WHERE id = $1`, [s.clinic.id]))?.u ?? null,
     sms: await loadSmsCredentials(db),
     token: (await db.one<{ webhook_token: string | null }>(`SELECT webhook_token FROM integrations WHERE type = 'mobile_message'`))?.webhook_token ?? null,
@@ -31,7 +38,10 @@ export default async function TextBackPage() {
        FROM conversations cv JOIN clients c ON c.id = cv.client_id ORDER BY cv.updated_at DESC LIMIT 15`,
     ),
   }));
-  const { settings, bookingUrl, sms, token, faqs, stats, recent } = data;
+  const { settings, bookingUrl, sms, token, faqs, stats, recent, missed } = data;
+  const vUrls = settings?.voice_token ? voiceUrls(settings.voice_token) : null;
+  const caught = missed.filter((m) => m.outcome === 'texted' || m.outcome === 'known').length;
+  const twilio = twilioConfigured();
   const approved = faqs.filter((f) => f.approved_at).length;
   const urls = token ? webhookUrls(token) : null;
   const ai = textbackAiConfigured();
@@ -43,7 +53,7 @@ export default async function TextBackPage() {
         <div>
           <h1>AI text-back</h1>
           <p className="muted small">
-            When someone enquires on your website and ticks “text me a reply”, they get a text within seconds. The AI answers
+            When someone enquires on your website and ticks “text me a reply”, or calls when you can’t answer, they get a text within seconds. The AI answers
             from the answers you approve below and sends your booking link. Anything about health, a complaint or a request
             for a person goes to your team as a to-do.
           </p>
@@ -89,6 +99,81 @@ export default async function TextBackPage() {
             <div><div className="big">{stats?.held ?? 0}</div><div className="small muted">AI drafts held back</div></div>
           </div>
           <p className="small muted" style={{ marginTop: 10 }}>Bookings won by text-back come in the next update.</p>
+        </div>
+      </div>
+
+      <div className="grid grid-2" style={{ marginBottom: 14 }}>
+        <div className="card" id="missed-calls">
+          <h3>Missed calls</h3>
+          <p className="small">
+            When you can’t pick up, your phone forwards the call to your Tendwise number. The caller hears a short message, can leave a
+            voicemail, and gets a text within seconds. Existing clients get a “we’ll call you back” text instead of the AI, and you get a to-do.
+          </p>
+          <ActionForm action={saveMissedCallsAction} submitLabel="Save" pendingLabel="Saving…">
+            <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'center', marginBottom: 10 }}>
+              <input type="checkbox" name="missed_calls_enabled" defaultChecked={settings?.missed_calls_enabled ?? false} />
+              <span><strong>Text back missed calls</strong></span>
+            </label>
+            <div className="field">
+              <label htmlFor="forward_number">Your Tendwise number</label>
+              <input id="forward_number" name="forward_number" defaultValue={settings?.forward_number?.replace(/^\+61/, '0') ?? ''} placeholder="07 3000 0000" />
+              <div className="small muted">We set this number up for you. Calls forwarded to it count as missed.</div>
+            </div>
+          </ActionForm>
+          {settings?.forward_number && (
+            <div className="small" style={{ marginTop: 10 }}>
+              <p style={{ marginBottom: 4 }}><strong>Set up forwarding on your mobile</strong> (Telstra, Optus and Vodafone): dial each code and press call.</p>
+              <table>
+                <tbody>
+                  {forwardingCodes(settings.forward_number).map((f) => (
+                    <tr key={f.code}><td>{f.label}</td><td><code>{f.code}</code></td></tr>
+                  ))}
+                </tbody>
+              </table>
+              <p className="muted">Using a landline or a phone system? Set “forward when busy or no answer” to your Tendwise number in its settings. Then ring yourself from another phone and don’t answer, to check it works.</p>
+            </div>
+          )}
+          {vUrls && (
+            <details style={{ marginTop: 8 }}>
+              <summary className="small">For Tendwise: Twilio set-up</summary>
+              <div className="small" style={{ marginTop: 6 }}>
+                <div>A call comes in (POST): <code style={{ overflowWrap: 'anywhere' }}>{vUrls.incoming}</code></div>
+                {!twilio && <div className="muted">TWILIO_ACCOUNT_SID and TWILIO_AUTH_TOKEN aren’t set on this server, so real calls are refused.</div>}
+              </div>
+            </details>
+          )}
+          {!sms && (
+            <details style={{ marginTop: 8 }}>
+              <summary className="small">Test: pretend you missed a call</summary>
+              <div style={{ marginTop: 6 }}>
+                <ActionForm action={simulateMissedCallAction} submitLabel="Log a test missed call" pendingLabel="Logging…">
+                  <div className="field"><label>Caller’s number (blank = private number)</label><input name="from" type="tel" placeholder="0491 570 006" /></div>
+                </ActionForm>
+              </div>
+            </details>
+          )}
+        </div>
+
+        <div className="card table-wrap">
+          <h3>Recent missed calls{missed.length ? ` (${caught} texted)` : ''}</h3>
+          {missed.length === 0 ? <p className="small muted">None yet.</p> : (
+            <table>
+              <tbody>
+                {missed.map((m) => (
+                  <tr key={m.id}>
+                    <td className="small muted" style={{ whiteSpace: 'nowrap' }}>{dateTime(m.created_at, tz)}</td>
+                    <td>
+                      {m.client_id ? <a href={`/clients/${m.client_id}#texts`}>{m.first_name && m.first_name !== NEW_CALLER_NAME ? m.first_name : (m.from_e164 ? fmtNumber(m.from_e164) : 'Caller')}</a>
+                        : <span className="muted">{m.from_e164 ? fmtNumber(m.from_e164) : 'Private number'}</span>}
+                      {' '}<span className={`badge ${m.outcome === 'texted' || m.outcome === 'known' ? '' : 'grey'}`}>{OUTCOME_LABELS[m.outcome]}</span>
+                      {m.voicemail_text && <div className="small" style={{ overflowWrap: 'anywhere' }}>“{m.voicemail_text}”</div>}
+                      {m.recording_sid && <div className="small"><a href={`/api/voice/recording/${m.id}`} target="_blank" rel="noopener">Play voicemail{m.recording_seconds ? ` (${m.recording_seconds}s)` : ''}</a></div>}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
         </div>
       </div>
 

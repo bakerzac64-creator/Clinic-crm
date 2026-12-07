@@ -105,3 +105,16 @@ export function withBookingLink(text: string, bookingUrl: string | null, wanted:
 export function isAuMobile(e164: string | null | undefined): e164 is string {
   return !!e164 && /^\+614\d{8}$/.test(e164);
 }
+
+/** Text to a new caller after a missed call: names the clinic, says it's automated, offers STOP. */
+export function missedCallText(a: { clinicName: string; signOff?: string | null; bookingUrl?: string | null }): string {
+  const who = a.signOff?.trim() || `the team at ${a.clinicName}`;
+  const clinic = who.toLowerCase().includes(a.clinicName.toLowerCase()) ? '' : ` (${a.clinicName})`;
+  const book = a.bookingUrl ? ` Ask away here, or book online: ${a.bookingUrl}` : ' Ask away here and we’ll help.';
+  return `Hi, it’s ${who}${clinic}. Sorry we missed your call! I’m our automated assistant: how can we help?${book} Reply STOP to opt out.`;
+}
+
+/** Text to an existing client after a missed call: no AI, a person calls back. */
+export function knownCallerText(a: { firstName: string; clinicName: string }): string {
+  return `Hi ${a.firstName.trim()}, sorry we missed your call at ${a.clinicName}. We’ll call you back soon, or reply here if it’s easier. Reply STOP to opt out.`;
+}

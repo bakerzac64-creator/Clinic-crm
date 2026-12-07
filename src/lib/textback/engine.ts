@@ -74,13 +74,13 @@ export async function smsOptedOut(db: Db, clientId: string): Promise<boolean> {
   return r?.status === 'withdrawn';
 }
 
-async function openConversation(db: Db, clientId: string) {
+export async function openConversation(db: Db, clientId: string) {
   return db.one<{ id: string; status: 'ai' | 'handoff'; ai_paused_until: Date | null }>(
     `SELECT id, status, ai_paused_until FROM conversations WHERE client_id = $1 AND status <> 'closed'`, [clientId],
   );
 }
 
-async function insertOut(db: Db, a: { clinicId: string; clientId: string; conversationId: string; body: string; author: 'ai' | 'staff'; userId?: string | null }) {
+export async function insertOut(db: Db, a: { clinicId: string; clientId: string; conversationId: string; body: string; author: 'ai' | 'staff'; userId?: string | null }) {
   const m = await db.one<{ id: string }>(
     `INSERT INTO messages (clinic_id, client_id, channel, direction, body, purpose, status, conversation_id, author, author_user_id, scheduled_for, created_at)
      VALUES ($1, $2, 'sms', 'out', $3, 'transactional', 'queued', $4, $5, $6, now(), clock_timestamp()) RETURNING id`,
@@ -89,7 +89,7 @@ async function insertOut(db: Db, a: { clinicId: string; clientId: string; conver
   return m!.id;
 }
 
-async function insertIn(db: Db, a: { clinicId: string; clientId: string; conversationId: string | null; body: string; providerId?: string | null; flags?: string[]; at?: Date }) {
+export async function insertIn(db: Db, a: { clinicId: string; clientId: string; conversationId: string | null; body: string; providerId?: string | null; flags?: string[]; at?: Date }) {
   await db.query(
     `INSERT INTO messages (clinic_id, client_id, channel, direction, body, purpose, status, conversation_id, author, provider_id, flags, created_at, sent_at)
      VALUES ($1, $2, 'sms', 'in', $3, 'transactional', 'received', $4, 'client', $5, $6, coalesce($7, clock_timestamp()), coalesce($7, clock_timestamp()))`,
