@@ -1,13 +1,22 @@
 import { ActionForm } from '@/components/ActionForm';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dateTime } from '@/lib/format';
-import { importAppointmentsAction, importClientsAction, testEmailAction } from './actions';
+import { importAppointmentsAction, importClientsAction, saveChamberMapAction, testEmailAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 
 export default async function ImportPage() {
   const s = await requireClinicUser('import.run');
-  const { jobs, emails, token } = await tenantDb(s, async (db) => ({
+  const { jobs, emails, token, aliases, resources } = await tenantDb(s, async (db) => ({
+    aliases: await db.query<{ id: string; external_name: string; resource_id: string | null; confirmed: boolean; bookings: number }>(
+      `SELECT a.id, a.external_name, a.resource_id, a.confirmed,
+              (SELECT count(*) FROM bookings b WHERE b.source_system = a.source_system
+                 AND lower(b.external_resource_name) = lower(a.external_name))::int AS bookings
+       FROM resource_aliases a WHERE a.source_system = 'fresha' ORDER BY a.confirmed, lower(a.external_name)`,
+    ),
+    resources: await db.query<{ id: string; name: string }>(
+      `SELECT id, name FROM resources WHERE kind IN ('chamber', 'room') ORDER BY lower(name)`,
+    ),
     jobs: await db.query<{ id: string; kind: string; filename: string | null; stats: Record<string, number>; created_at: Date; user_name: string | null }>(
       `SELECT j.id, j.kind, j.filename, j.stats, j.created_at, u.name AS user_name
        FROM import_jobs j LEFT JOIN users u ON u.id = j.user_id ORDER BY j.created_at DESC LIMIT 10`,
@@ -57,6 +66,35 @@ export default async function ImportPage() {
           <p className="small muted">
             Webhook for the mail receiver: <code style={{ wordBreak: 'break-all' }}>POST {base}/api/inbound/fresha/{token}</code>. Keep this address private.
           </p>
+        </div>
+
+        <div className="card table-wrap" style={{ gridColumn: '1 / -1' }}>
+          <h2>Chambers</h2>
+          <p className="small muted">
+            Fresha names the chamber in the Resource or Team member column (chambers set up as team members are fine). Each name is matched
+            to a CRM chamber the first time it appears. Check the guesses here; changing one moves that name’s past bookings too.
+          </p>
+          {aliases.length === 0 ? <p className="muted small">No Fresha names yet. They appear after the first appointments import or booking email.</p> : (
+            <ActionForm action={saveChamberMapAction} submitLabel="Save chambers" pendingLabel="Saving…">
+              <table>
+                <thead><tr><th>Name in Fresha</th><th>CRM chamber</th><th className="num">Bookings</th></tr></thead>
+                <tbody>
+                  {aliases.map((a) => (
+                    <tr key={a.id}>
+                      <td className="small">{a.external_name}{!a.confirmed && <div><span className="badge grey">guess, please check</span></div>}</td>
+                      <td>
+                        <select name={`alias_${a.id}`} style={{ minWidth: 180 }} defaultValue={a.resource_id ?? 'none'}>
+                          {resources.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
+                          <option value="none">Not a chamber (a person)</option>
+                        </select>
+                      </td>
+                      <td className="num">{a.bookings}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </ActionForm>
+          )}
         </div>
 
         <div className="card">

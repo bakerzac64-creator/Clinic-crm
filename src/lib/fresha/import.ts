@@ -8,7 +8,7 @@ import { createHash } from 'node:crypto';
 import type { Db } from '../db';
 import { recomputeLifecycle } from '../lifecycle';
 import { splitName } from './parse-utils';
-import type { AppointmentRow, ClientRow } from './csv';
+import { resourceName, type AppointmentRow, type ClientRow } from './csv';
 import type { ParsedBookingEmail } from './email';
 
 const SOURCE = 'fresha';
@@ -130,8 +130,7 @@ async function serviceFor(db: Db, clinicId: string, name: string | null, duratio
   );
 }
 
-async function resourceFor(db: Db, clinicId: string, name: string | null) {
-  if (!name) return null;
+async function resourceFor(db: Db, clinicId: string, name: string) {
   const r = await db.one<{ id: string }>(`SELECT id FROM resources WHERE lower(name) = lower($1)`, [name]);
   if (r) return r.id;
   const ins = await db.one<{ id: string }>(
@@ -141,11 +140,43 @@ async function resourceFor(db: Db, clinicId: string, name: string | null) {
   return ins!.id;
 }
 
+/**
+ * The CRM chamber for a Fresha booking. Fresha names it in the Resource column, or (in clinics
+ * that set chambers up as team members, like the pilot) in the Team member column. Each name is
+ * remembered in resource_aliases the first time it's seen, with a best guess ("Chamber 2 Seated
+ * Hyperbaric Seated Chamber 2" → Chamber 2; a person's name → no chamber). Staff can change the
+ * guess on the import page, and later imports and emails follow their choice.
+ */
+export async function resolveResource(
+  db: Db, clinicId: string, names: { resource?: string | null; teamMember?: string | null },
+): Promise<{ resourceId: string | null; key: string | null }> {
+  const res = (names.resource ?? '').trim();
+  const resource = /^(no resource|none|-)$/i.test(res) ? '' : res;
+  const team = (names.teamMember ?? '').trim();
+  const key = resource || team;
+  if (!key) return { resourceId: null, key: null };
+  const alias = await db.one<{ resource_id: string | null }>(
+    `SELECT resource_id FROM resource_aliases WHERE source_system = $1 AND lower(external_name) = lower($2)`,
+    [SOURCE, key],
+  );
+  if (alias) return { resourceId: alias.resource_id, key };
+  const guess = resourceName(resource, team);
+  const resourceId = guess ? await resourceFor(db, clinicId, guess) : null;
+  await db.query(
+    `INSERT INTO resource_aliases (clinic_id, source_system, external_name, resource_id) VALUES ($1, $2, $3, $4)
+     ON CONFLICT DO NOTHING`,
+    [clinicId, SOURCE, key.slice(0, 200), resourceId],
+  );
+  return { resourceId, key: key.slice(0, 200) };
+}
+
 interface BookingInput {
   ref: string | null;
   clientId: string;
   service: string | null;
+  /** Fresha's Resource and Team member names, as written in Fresha. */
   resource: string | null;
+  teamMember: string | null;
   startsAt: Date;
   durationMin: number | null;
   status: 'booked' | 'cancelled' | 'no_show' | 'completed';
@@ -156,7 +187,7 @@ interface BookingInput {
 /** Inserts or updates a booking keyed by its Fresha ref. Returns the id and whether it was new. */
 export async function upsertBooking(db: Db, clinicId: string, b: BookingInput): Promise<{ id: string; created: boolean }> {
   const svc = await serviceFor(db, clinicId, b.service, b.durationMin, b.priceCents);
-  const resourceId = await resourceFor(db, clinicId, b.resource);
+  const { resourceId, key: resourceKey } = await resolveResource(db, clinicId, { resource: b.resource, teamMember: b.teamMember });
   const duration = b.durationMin ?? svc?.duration_min ?? 30;
   const endsAt = new Date(b.startsAt.getTime() + duration * 60000);
   const externalId =
@@ -164,19 +195,37 @@ export async function upsertBooking(db: Db, clinicId: string, b: BookingInput): 
 
   const r = await db.one<{ id: string; created: boolean }>(
     `INSERT INTO bookings (clinic_id, client_id, service_id, resource_id, starts_at, ends_at, status, price_cents,
-                           cancel_reason, source_system, external_id)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+                           cancel_reason, source_system, external_id, external_resource_name)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
      ON CONFLICT (clinic_id, source_system, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
        client_id = EXCLUDED.client_id,
        service_id = coalesce(EXCLUDED.service_id, bookings.service_id),
-       resource_id = coalesce(EXCLUDED.resource_id, bookings.resource_id),
+       resource_id = CASE WHEN EXCLUDED.external_resource_name IS NOT NULL THEN EXCLUDED.resource_id ELSE bookings.resource_id END,
+       external_resource_name = coalesce(EXCLUDED.external_resource_name, bookings.external_resource_name),
        starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, status = EXCLUDED.status,
        price_cents = coalesce(EXCLUDED.price_cents, bookings.price_cents),
        cancel_reason = coalesce(EXCLUDED.cancel_reason, bookings.cancel_reason)
      RETURNING id, (xmax = 0) AS created`,
-    [clinicId, b.clientId, svc?.id ?? null, resourceId, b.startsAt, endsAt, b.status, b.priceCents, b.cancelReason ?? null, SOURCE, externalId],
+    [clinicId, b.clientId, svc?.id ?? null, resourceId, b.startsAt, endsAt, b.status, b.priceCents, b.cancelReason ?? null, SOURCE, externalId, resourceKey],
   );
   return r!;
+}
+
+/**
+ * Saves staff's choice of chamber for one Fresha name and moves that name's existing bookings
+ * to it. resourceId null = "not a chamber".
+ */
+export async function setResourceAlias(db: Db, aliasId: string, resourceId: string | null) {
+  const a = await db.one<{ external_name: string }>(
+    `UPDATE resource_aliases SET resource_id = $2, confirmed = true WHERE id = $1 RETURNING external_name`,
+    [aliasId, resourceId],
+  );
+  if (!a) return null;
+  const moved = await db.query(
+    `UPDATE bookings SET resource_id = $3 WHERE source_system = $1 AND lower(external_resource_name) = lower($2) RETURNING id`,
+    [SOURCE, a.external_name, resourceId],
+  );
+  return { name: a.external_name, bookingsMoved: moved.length };
 }
 
 export async function importFreshaAppointments(db: Db, clinicId: string, rows: AppointmentRow[]): Promise<ImportStats> {
@@ -197,7 +246,7 @@ export async function importFreshaAppointments(db: Db, clinicId: string, rows: A
       stats.newClients++;
     }
     const res = await upsertBooking(db, clinicId, {
-      ref: r.ref, clientId, service: r.service, resource: r.resource, startsAt: r.startsAt,
+      ref: r.ref, clientId, service: r.service, resource: r.resourceColumn, teamMember: r.teamMember, startsAt: r.startsAt,
       durationMin: r.durationMin, status: r.status, cancelReason: r.cancelReason, priceCents: r.priceCents,
     });
     if (res.created) stats.created++;
@@ -247,7 +296,7 @@ export async function applyBookingEmail(db: Db, clinicId: string, p: ParsedBooki
   }
 
   const b = await upsertBooking(db, clinicId, {
-    ref: p.ref, clientId, service: p.service, resource: p.resource, startsAt: p.startsAt,
+    ref: p.ref, clientId, service: p.service, resource: p.resource, teamMember: p.teamMember, startsAt: p.startsAt,
     durationMin: p.durationMin, status: p.kind === 'cancelled' ? 'cancelled' : 'booked', priceCents: p.priceCents,
   });
 

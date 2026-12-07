@@ -193,6 +193,9 @@ export interface AppointmentRow {
   clientPhoneE164: string | null;
   service: string | null;
   teamMember: string | null;
+  /** The Resource column as written in Fresha (often empty). */
+  resourceColumn: string | null;
+  /** Best-guess CRM chamber name; the import uses the clinic's saved mapping first. */
   resource: string | null;
   startsAt: Date;
   durationMin: number | null;
@@ -250,6 +253,7 @@ export function parseFreshaAppointmentsCsv(text: string, tz: string): ParseResul
       clientPhoneE164: normalizeAuPhone(cell(r, map.clientPhone)),
       service: cell(r, map.service) || null,
       teamMember: cell(r, map.teamMember) || null,
+      resourceColumn: cell(r, map.resource) || null,
       resource: resourceName(cell(r, map.resource), cell(r, map.teamMember)),
       startsAt,
       durationMin: parseDurationMinutes(cell(r, map.duration)),

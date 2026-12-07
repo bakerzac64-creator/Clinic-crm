@@ -26,9 +26,15 @@ Note: `npm run db:seed` is for local/demo databases only.
 
 ## Inbound booking emails
 
-Each clinic's address is `bookings+<token>@<INBOUND_EMAIL_DOMAIN>`, and the mail receiver posts each message to `POST /api/inbound/fresha/<token>`.
+Each clinic's address is `bookings+<token>@<INBOUND_EMAIL_DOMAIN>`. SES email receiving runs in Sydney (endpoint `inbound-smtp.ap-southeast-2.amazonaws.com`, checked 7 Dec 2026), so the email never leaves Australia:
 
-Before choosing the receiver, check whether Amazon SES email receiving is offered in ap-southeast-2 at the time. If it is: SES receipt rule → S3 (Sydney) → Lambda → POST to the app. If it isn't, don't receive in a US/EU region, since the email holds client names. Use an Australian-hosted inbound email service instead, or a small mail receiver in the VPC.
+1. Use a subdomain just for this, e.g. `INBOUND_EMAIL_DOMAIN=inbound.tendwise.com.au`, so the main domain's MX can stay with the staff mailbox (Microsoft 365). In Route 53 add `MX 10 inbound-smtp.ap-southeast-2.amazonaws.com` on that subdomain, and verify the subdomain as an SES identity in ap-southeast-2.
+2. Create an SNS topic in ap-southeast-2, e.g. `fresha-inbound`, and an HTTPS subscription to `https://<app>/api/inbound/ses`. Set `SES_INBOUND_TOPIC_ARN` to the topic's ARN on the app first: the app checks every message's Amazon signature and topic, and confirms the subscription itself.
+3. In SES (ap-southeast-2) → Email receiving: an active rule set with one rule for recipient `inbound.tendwise.com.au`, spam and virus scanning on, action **Publish to Amazon SNS topic** with **Base64** encoding.
+
+The SNS action carries emails up to 150 KB (larger ones bounce). Fresha notifications are a few KB. If that ever bites, switch the action to S3 (Sydney) + a Lambda that posts the raw message to `POST /api/inbound/fresha/<token>`, which takes raw MIME or `{subject, text, html}`.
+
+The app keeps only the parsed booking fields from each email, never the raw body.
 
 ## Checklist before the first real clinic
 
