@@ -4,6 +4,7 @@ import { ActionForm } from '@/components/ActionForm';
 import { withTenant } from '@/lib/db';
 import { CALL_CONSENT_WORDING } from '@/lib/calls';
 import { CONSENT_WORDING, formToken } from '@/lib/website/intake';
+import { SMS_CONSENT_WORDING } from '@/lib/textback/consent';
 import { findWidget } from '@/lib/website/widget';
 import { sendEnquiryAction } from './actions';
 import { ReportHeight } from './Height';
@@ -20,7 +21,8 @@ export default async function WidgetPage({ params, searchParams }: {
   const w = await findWidget(key);
   if (!w) return <div className="widget"><p className="muted small">This form isn’t active.</p><ReportHeight /></div>;
 
-  const { services, reviews } = await withTenant({ clinicId: w.clinic_id, userId: null }, async (db) => ({
+  const { services, reviews, textback } = await withTenant({ clinicId: w.clinic_id, userId: null }, async (db) => ({
+    textback: !!(await db.one<{ enabled: boolean }>(`SELECT enabled FROM textback_settings WHERE enabled`)),
     services: await db.query<{ name: string }>(`SELECT DISTINCT name FROM services WHERE active ORDER BY name LIMIT 20`),
     reviews: w.settings.show_reviews === false ? [] : await db.query<{ id: string; author_name: string; text: string; rating: number | null }>(
       `SELECT id, author_name, text, rating FROM reviews WHERE publish_on_site ORDER BY reviewed_at DESC NULLS LAST LIMIT 6`,
@@ -85,6 +87,12 @@ export default async function WidgetPage({ params, searchParams }: {
           <textarea id="message" name="message" rows={3} maxLength={500} />
           <div className="small muted">Please don’t include health details here. We’ll talk about those with you directly.</div>
         </div>
+        {textback && (
+          <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
+            <input type="checkbox" name="sms_reply" />
+            <span>{SMS_CONSENT_WORDING(w.clinic_name)} (optional)</span>
+          </label>
+        )}
         <label className="small" style={{ display: 'flex', gap: 8, alignItems: 'flex-start', marginBottom: 8 }}>
           <input type="checkbox" name="ai_call" />
           <span>{CALL_CONSENT_WORDING(w.clinic_name)} (optional)</span>

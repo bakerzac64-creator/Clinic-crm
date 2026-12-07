@@ -45,7 +45,17 @@ export type AuditAction =
   | 'session_page.changed'
   | 'clinic.settings_changed'
   | 'export.run'
-  | 'assistant.asked';
+  | 'assistant.asked'
+  | 'textback.settings_changed'
+  | 'textback.sms_connected'
+  | 'textback.faq_changed'
+  | 'textback.faq_approved'
+  | 'textback.started'
+  | 'textback.handoff'
+  | 'textback.opted_out'
+  | 'textback.staff_reply'
+  | 'textback.paused'
+  | 'textback.resumed';
 
 /**
  * Append-only audit trail. Pass clinicId = null for platform-level events

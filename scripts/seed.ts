@@ -446,6 +446,68 @@ Give us a call and we'll do our best to fit you in.` }]);
   }
 }
 
+// AI text-back: switched on in test mode (no SMS account, so nothing is ever sent), approved
+// FAQ answers, and two sample conversations on recent enquiries.
+{
+  await q(`INSERT INTO textback_settings (clinic_id, enabled, sign_off, hours_text) VALUES ($1, true, $2, $3)`,
+    [hbot, 'the team at Hyperbaric O2 Health (Demo)', 'Mon to Fri 8am to 6pm, Sat 8am to 1pm']);
+  const faqs: [string, string, boolean][] = [
+    ['How much is a session?', 'A 30 minute session is $55 and a 50 minute session is $105.', true],
+    ['Do you have packs?', 'Yes: a 10-pack for $800 (valid 12 months), or buy 5 sessions and get the 6th free for $525 (valid 6 months).', true],
+    ['How long does a first visit take?', 'Allow about an hour for your first visit: a short chat with Matt, then your session.', true],
+    ['What should I wear or bring?', 'Comfortable cotton clothes, and leave jewellery and electronics at home or in our lockers. We have water and towels.', true],
+    ['Where do I park?', 'Two free customer bays behind the building, entry from the side lane. Street parking nearby is 2-hour metered.', true],
+    ['What are your opening hours?', 'Monday to Friday 8am to 6pm, Saturday 8am to 1pm.', true],
+    ['What is your cancellation policy?', 'Please give us 24 hours notice to move or cancel a session.', true],
+    ['Do you offer gift vouchers?', '[Your answer]', false],
+  ];
+  for (const [i, [question, answer, ok]] of faqs.entries()) {
+    await q(`INSERT INTO faq_cards (clinic_id, question, answer, position, approved_at, approved_by) VALUES ($1, $2, $3, $4, $5, $6)`,
+      [hbot, question, answer, i + 1, ok ? new Date(now.getTime() - 3 * DAY) : null, ok ? hbotOwner : null]);
+  }
+  const open = await q<{ client_id: string; lead_id: string; first_name: string; created_at: Date }>(
+    `SELECT l.client_id, l.id AS lead_id, c.first_name, l.created_at FROM leads l JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id
+     JOIN clients c ON c.id = l.client_id
+     WHERE l.clinic_id = $1 AND NOT ps.is_won AND NOT ps.is_lost AND c.phone_e164 LIKE '+614%' ORDER BY l.created_at DESC LIMIT 2`, [hbot],
+  );
+  const smsWording = 'Text me a reply about this enquiry. Replies may come from Hyperbaric O2 Health (Demo)’s automated assistant, and I can reply STOP at any time.';
+  const scripts: { status: 'ai' | 'handoff'; reason?: string; lines: [('in' | 'out'), string][] }[] = [
+    { status: 'ai', lines: [
+      ['out', 'Hi {name}, thanks for your enquiry. It’s the team at Hyperbaric O2 Health (Demo), via our automated assistant. Answering your question in a sec. Reply STOP to opt out.'],
+      ['in', 'How much is a first session and is there parking?'],
+      ['out', 'A 30 minute session is $55 and a 50 minute one is $105. There are two free customer bays behind the building, entry from the side lane. Book here: https://example.com/book/hyperbaric-demo'],
+      ['in', 'Great thanks, will book for Saturday'],
+      ['out', 'Lovely, see you Saturday! Allow about an hour for your first visit.'],
+    ] },
+    { status: 'handoff', reason: 'Health or clinical question', lines: [
+      ['out', 'Hi {name}, thanks for your enquiry. It’s the team at Hyperbaric O2 Health (Demo), via our automated assistant. Happy to answer any questions here, or you can book a time: https://example.com/book/hyperbaric-demo Reply STOP to opt out.'],
+      ['in', 'Is it safe if I have asthma?'],
+      ['out', 'Good question for our team, as they’ll want to talk it through with you properly. Someone will text or call you back soon.'],
+    ] },
+  ];
+  for (const [i, l] of open.entries()) {
+    const sc = scripts[i];
+    await q(`INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at)
+             VALUES ($1, $2, 'sms', 'enquiry_sms', 'granted', $3, 'form', $4)`, [hbot, l.client_id, smsWording, l.created_at]);
+    const conv = await one<{ id: string }>(
+      `INSERT INTO conversations (clinic_id, client_id, lead_id, trigger, status, handoff_reason, booking_link_sent_at, created_at)
+       VALUES ($1, $2, $3, 'enquiry', $4, $5, $6, $6) RETURNING id`,
+      [hbot, l.client_id, l.lead_id, sc.status, sc.reason ?? null, l.created_at],
+    );
+    for (const [j, [dir, text]] of sc.lines.entries()) {
+      const at = new Date(l.created_at.getTime() + (j + 1) * 60_000);
+      await q(`INSERT INTO messages (clinic_id, client_id, channel, direction, body, purpose, status, conversation_id, author, flags, created_at, sent_at)
+               VALUES ($1, $2, 'sms', $3, $4, 'transactional', $5, $6, $7, $8, $9, $9)`,
+        [hbot, l.client_id, dir, text.replace('{name}', l.first_name), dir === 'in' ? 'received' : 'sent', conv.id,
+         dir === 'in' ? 'client' : 'ai', dir === 'in' ? [] : ['test_mode'], at]);
+    }
+    if (sc.status === 'handoff') {
+      await q(`INSERT INTO tasks (clinic_id, title, client_id, lead_id, origin, due_at) VALUES ($1, $2, $3, $4, 'ai', $5)`,
+        [hbot, `Text back ${l.first_name}: ${sc.reason}`, l.client_id, l.lead_id, new Date(l.created_at.getTime() + 200_000)]);
+    }
+  }
+}
+
 // Website form snippet for the demo clinic.
 await q(`INSERT INTO web_widgets (clinic_id, type, settings) VALUES ($1, 'form', $2)`, [hbot, {
   heading: 'Book your first session', intro: 'Questions first? Leave your details and we’ll call you back the same day.', show_reviews: true,
