@@ -49,7 +49,7 @@ describe('sending rules', () => {
   });
 
   it('adds the clinic name and opt-out to marketing', () => {
-    expect(withMarketingFooter('Hi Sam, come back soon!', 'sms', 'Demo Clinic')).toBe('Hi Sam, come back soon! – Demo Clinic Reply STOP to opt out.');
+    expect(withMarketingFooter('Hi Sam, come back soon!', 'sms', 'Demo Clinic')).toBe('Hi Sam, come back soon! - Demo Clinic. Reply STOP to opt out.');
     expect(withMarketingFooter('Hi from Demo Clinic. Reply STOP to opt out.', 'sms', 'Demo Clinic')).toBe('Hi from Demo Clinic. Reply STOP to opt out.');
     expect(withMarketingFooter('Hi from Demo Clinic', 'email', 'Demo Clinic')).toContain('Unsubscribe');
   });

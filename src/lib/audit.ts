@@ -53,6 +53,11 @@ export type AuditAction =
   | 'textback.started'
   | 'textback.handoff'
   | 'textback.opted_out'
+  | 'marketing_consent.granted'
+  | 'marketing_consent.withdrawn'
+  | 'campaign.saved'
+  | 'campaign.sent'
+  | 'campaign.cancelled'
   | 'textback.staff_reply'
   | 'textback.paused'
   | 'textback.resumed';

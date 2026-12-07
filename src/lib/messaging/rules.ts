@@ -99,7 +99,7 @@ export function renderTemplate(body: string, data: MergeData): string {
  */
 export function withMarketingFooter(text: string, channel: Channel, clinicName: string): string {
   let out = text;
-  if (!out.toLowerCase().includes(clinicName.toLowerCase())) out += ` – ${clinicName}`;
+  if (!out.toLowerCase().includes(clinicName.toLowerCase())) out += ` - ${clinicName}.`; // plain hyphen: an en dash would make every text Unicode (70 characters a part)
   if (channel === 'sms' && !/reply\s+stop/i.test(out)) out += ' Reply STOP to opt out.';
   if (channel === 'email' && !/unsubscribe/i.test(out)) out += '\n\nUnsubscribe: {unsubscribe_link}';
   return out;
