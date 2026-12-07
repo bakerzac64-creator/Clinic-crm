@@ -6,7 +6,7 @@ import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 import { recipeByKey } from '@/lib/messaging/recipes';
 import { HEARD_FROM } from '@/lib/sources';
-import { addLeadForClientAction, setCallConsentAction, updateClientAction } from '../actions';
+import { addLeadForClientAction, setCallConsentAction, setMarketingSmsConsentAction, updateClientAction } from '../actions';
 import { setAiPausedAction, simulateClientTextAction, staffTextAction, stopTextsAction } from '../textback-actions';
 
 export const dynamic = 'force-dynamic';
@@ -194,6 +194,14 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                   ))}
                 </tbody>
               </table>
+            )}
+            {canWrite && (
+              <form action={setMarketingSmsConsentAction} className="row" style={{ gap: 6, marginTop: 8 }}>
+                <input type="hidden" name="client_id" value={c.id} />
+                {consents.find((x) => x.channel === 'sms' && x.purpose === 'marketing')?.status === 'granted'
+                  ? <button className="small secondary" type="submit" name="granted" value="0">They don’t want offers by text</button>
+                  : <button className="small secondary" type="submit" name="granted" value="1">They agreed to offers by text</button>}
+              </form>
             )}
           </div>
         </div>

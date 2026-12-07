@@ -14,6 +14,7 @@ const NAV: { href: string; label: string; perm?: Permission }[] = [
   { href: '/clients', label: 'Clients', perm: 'clients.read' },
   { href: '/pipeline', label: 'Pipeline', perm: 'leads.read' },
   { href: '/text-back', label: 'AI text-back', perm: 'settings.manage' },
+  { href: '/campaigns', label: 'Text campaigns', perm: 'automations.edit' },
   { href: '/messages', label: 'Messages', perm: 'automations.edit' },
   { href: '/automations', label: 'Automations', perm: 'automations.edit' },
   { href: '/reviews', label: 'Reviews', perm: 'reviews.manage' },

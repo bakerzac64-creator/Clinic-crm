@@ -136,3 +136,24 @@ export async function setCallConsentAction(form: FormData) {
   revalidatePath(`/clients/${id}`);
   revalidatePath('/pipeline');
 }
+
+/** Staff record that the client said yes (or no) to marketing texts, e.g. at the front desk. */
+export async function setMarketingSmsConsentAction(form: FormData) {
+  const s = await requireClinicUser('clients.write');
+  const id = str(form, 'client_id');
+  const granted = str(form, 'granted') === '1';
+  const { ip } = await requestMeta();
+  await tenantDb(s, async (db) => {
+    const c = await db.one<{ id: string }>(`SELECT id FROM clients WHERE id = $1 AND deleted_at IS NULL`, [id]);
+    if (!c) return;
+    await db.query(
+      `INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at, withdrawn_at)
+       VALUES ($1, $2, 'sms', 'marketing', $3, $4, 'verbal', clock_timestamp(), CASE WHEN $3 = 'withdrawn' THEN clock_timestamp() END)`,
+      [s.clinic.id, id, granted ? 'granted' : 'withdrawn',
+       granted ? `Verbal consent recorded by ${s.user.name}: happy to receive offers and news by SMS`
+               : `Recorded by ${s.user.name}: doesn't want offers or news by SMS`],
+    );
+    await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: granted ? 'marketing_consent.granted' : 'marketing_consent.withdrawn', entity: 'client', entityId: id, ip });
+  });
+  revalidatePath(`/clients/${id}`);
+}
