@@ -1,3 +1,4 @@
+import { Fragment } from 'react';
 import { CalGrid, CalList, CalToggles, groupByDay, parseSpan, parseView } from '@/components/CalendarViews';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dayKeyOf, dayOf, weekOf } from '@/lib/calendar';
@@ -8,6 +9,9 @@ import { loadDashboard, UTILISATION_GATE, type WeekMetrics } from '@/lib/dashboa
 import { money, pct } from '@/lib/format';
 import type { MonthlySummaryRow, ThisMonth } from '@/lib/dashboard';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
+import { normaliseLayout } from '@/lib/dashboard-layout';
+import { DashboardBoard } from '@/components/DashboardBoard';
+import { resetDashboardLayoutAction, saveDashboardLayoutAction } from './actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -54,7 +58,7 @@ function Change({ v, prevLabel }: { v: number | undefined; prevLabel: string }) 
 function Monthly({ m, thisMonth, showRevenue }: { m: MonthlySummaryRow | null; thisMonth: ThisMonth; showRevenue: boolean }) {
   if (!m) {
     return (
-      <div className="card" style={{ marginBottom: 14 }}>
+      <div className="card">
         <h3>Month on month</h3>
         <p className="small muted">Forward Fresha’s “Monthly summary” email to your CRM email address, or paste it on the <a href="/import">Fresha import</a> page. Its figures become the baseline here, with the change on the month before.</p>
       </div>
@@ -66,7 +70,7 @@ function Monthly({ m, thisMonth, showRevenue }: { m: MonthlySummaryRow | null; t
   const channels = Object.entries(m.sales_by_channel ?? {}).filter(([, c]) => c > 0).sort((a, b) => b[1] - a[1]);
   const totalCh = channels.reduce((a, [, c]) => a + c, 0);
   return (
-    <div className="card" style={{ marginBottom: 14 }}>
+    <div className="card">
       <div className="page-head" style={{ marginBottom: 8 }}>
         <div>
           <h3 style={{ margin: 0 }}>{label}, from Fresha’s monthly summary</h3>
@@ -105,11 +109,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const todayKey = dayKeyOf(new Date(), tz);
   const calDays = calSpan === 'day' ? [dayOf(tz).day] : weekOf(tz).days;
   const canContact = s.permissions.has('clients.contact_details');
-  const [d, appts, fu] = await tenantDb(s, async (db) => [
+  const [d, appts, fu, savedLayout] = await tenantDb(s, async (db) => [
     await loadDashboard(db, tz),
     await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, canContact),
     await loadFollowUp(db, tz, canContact),
+    await db.one<{ layout: unknown }>('SELECT layout FROM dashboard_layouts WHERE clinic_id = $1 AND user_id = $2', [s.clinic.id, s.user.id]),
   ] as const);
+  const layout = normaliseLayout(savedLayout?.layout ?? null);
   const dayName = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(at);
   const hour = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, hour: 'numeric' }).format(at).replace(' ', '').toLowerCase();
   const freeTotal = fu.freeDays.reduce((a, x) => a + x.freeHours, 0);
@@ -121,16 +127,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const pp = (n: number) => `${(n * 100).toFixed(0)} pts`;
   const int = (n: number) => String(Math.round(n));
 
-  return (
-    <>
-      <div className="page-head">
-        <div>
-          <h1>Dashboard</h1>
-          <p className="muted small">Calendar weeks Monday to Sunday, {s.clinic.timezone.replace('_', ' ')} time. Bookings ahead count toward this week.</p>
-        </div>
-      </div>
-
-      <div className="card" id="follow-up" style={{ marginBottom: 14 }}>
+  const boxes: Record<string, React.ReactNode> = {
+    'follow-up': (
+      <div className="card" id="follow-up">
         <h3>Follow up</h3>
         <div className="fu-grid">
           <section>
@@ -187,8 +186,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </section>
         </div>
       </div>
-
-      <div className="card cal-snapshot" id="today" style={{ marginBottom: 14 }}>
+    ),
+    today: (
+      <div className="card cal-snapshot" id="today">
         <div className="page-head" style={{ marginBottom: 10 }}>
           <div>
             <h3 style={{ margin: 0 }}>{calSpan === 'day' ? 'Today' : 'This week'}</h3>
@@ -202,10 +202,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           ? <CalGrid days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} hourPx={40} />
           : <CalList days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} single={calSpan === 'day'} />}
       </div>
-
-      <Monthly m={d.monthly.latest} thisMonth={d.monthly.thisMonth} showRevenue={showRevenue} />
-
-      <div className="grid grid-4" style={{ marginBottom: 14 }}>
+    ),
+    monthly: <Monthly m={d.monthly.latest} thisMonth={d.monthly.thisMonth} showRevenue={showRevenue} />,
+    'kpi-utilisation': (
         <div className="card kpi">
           <div className="label">Utilisation this week</div>
           <div className="value">{pct(thisWeek.utilisation)}</div>
@@ -219,16 +218,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <Delta now={d.weeks[0].utilisation} prev={d.weeks[1].utilisation} label="vs last week" format={pp} />
           <Delta now={d.weeks[0].utilisation} prev={d.weeks[2].utilisation} label="vs 8 weeks ago" format={pp} />
         </div>
-        <Kpi title="Sessions booked" pick={(w) => w.sessions} weeks={d.weeks} format={int} />
-        <Kpi title="New leads" pick={(w) => w.newLeads} weeks={d.weeks} format={int} />
-        {showRevenue ? (
-          <Kpi title="Revenue (sessions + packs)" pick={(w) => w.revenueCents} weeks={d.weeks} format={(n) => money(n)} />
-        ) : (
-          <Kpi title="Won-back clients" pick={(w) => w.wonBack} weeks={d.weeks} format={int} />
-        )}
-      </div>
-
-      <div className="grid grid-2">
+    ),
+    'kpi-sessions': <Kpi title="Sessions booked" pick={(w) => w.sessions} weeks={d.weeks} format={int} />,
+    'kpi-leads': <Kpi title="New leads" pick={(w) => w.newLeads} weeks={d.weeks} format={int} />,
+    'kpi-revenue': showRevenue
+      ? <Kpi title="Revenue (sessions + packs)" pick={(w) => w.revenueCents} weeks={d.weeks} format={(n) => money(n)} />
+      : <Kpi title="Won-back clients" pick={(w) => w.wonBack} weeks={d.weeks} format={int} />,
+    trend: (
         <div className="card">
           <h3>Utilisation, last 9 weeks</h3>
           {d.trend.map((t) => (
@@ -243,7 +239,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           ))}
           <p className="small muted" style={{ marginTop: 8 }}>Line marks the {pct(UTILISATION_GATE)} gate.</p>
         </div>
-
+    ),
+    conversions: (
         <div className="card">
           <h3>Conversions, last 8 weeks</h3>
           <table>
@@ -274,7 +271,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           )}
           <p className="small muted" style={{ marginTop: 6 }}>From “How did you hear about us?” on the website form and client records. Ask phone and walk-in clients too.</p>
         </div>
-
+    ),
+    clients: (
         <div className="card">
           <h3>Clients</h3>
           <div className="grid grid-4" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(100px, 1fr))' }}>
@@ -291,7 +289,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </div>
           <p className="small muted">Lapsed = no visit for 45+ days. Won back = a lapsed client who came in this week.</p>
         </div>
-
+    ),
+    packs: (
         <div className="card">
           <h3>Packs</h3>
           <table>
@@ -303,7 +302,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             </tbody>
           </table>
         </div>
-
+    ),
+    referrals: (
         <div className="card">
           <h3>Referrals per partner</h3>
           {d.referrals.length === 0 ? (
@@ -319,7 +319,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             </table>
           )}
         </div>
-      </div>
-    </>
+    ),
+  };
+
+  return (
+    <DashboardBoard
+      initial={layout}
+      // Keyed so React can tell the boxes apart when it reorders them.
+      boxes={Object.fromEntries(Object.entries(boxes).map(([id, node]) => [id, <Fragment key={id}>{node}</Fragment>]))}
+      canEdit={!s.support}
+      save={saveDashboardLayoutAction}
+      reset={resetDashboardLayoutAction}
+      subtitle={`Calendar weeks Monday to Sunday, ${s.clinic.timezone.replace('_', ' ')} time. Bookings ahead count toward this week.`}
+    />
   );
 }
