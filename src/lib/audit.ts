@@ -17,6 +17,7 @@ export type AuditAction =
   | 'call_consent.withdrawn'
   | 'import.fresha_clients'
   | 'import.fresha_appointments'
+  | 'import.chamber_mapping'
   | 'inbound_email.processed'
   | 'monthly_summary.saved'
   | 'location.updated'

@@ -3,8 +3,8 @@
 import type { ActionResult } from '@/components/ActionForm';
 import { audit } from '@/lib/audit';
 import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
-import { parseFreshaAppointmentsCsv, parseFreshaClientsCsv } from '@/lib/fresha/csv';
-import { importFreshaAppointments, importFreshaClients } from '@/lib/fresha/import';
+import { parseFreshaAppointmentsCsv, parseFreshaClientsCsv, resourceName } from '@/lib/fresha/csv';
+import { importFreshaAppointments, importFreshaClients, setResourceAlias } from '@/lib/fresha/import';
 import { processInboundEmail } from '@/lib/fresha/inbound';
 import { revalidatePath } from 'next/cache';
 import { dateTime, money } from '@/lib/format';
@@ -109,10 +109,58 @@ export async function testEmailAction(_prev: ActionResult, form: FormData): Prom
     `Client: ${parsed.clientName ?? '?'}`,
     `Service: ${parsed.service ?? '?'}${parsed.durationMin ? ` (${parsed.durationMin} min)` : ''}`,
     `When: ${parsed.startsAt ? dateTime(parsed.startsAt, s.clinic.timezone) : '?'}`,
-    `Chamber/resource: ${parsed.resource ?? '—'}`,
+    parsed.teamMember ? `Team member: ${parsed.teamMember}` : '',
+    `Chamber/resource: ${parsed.resource ?? resourceName('', parsed.teamMember ?? '') ?? '—'}${parsed.resource || !parsed.teamMember ? '' : ' (from the team member; your chamber mapping below wins)'}`,
     `Fresha ref: ${parsed.ref ?? '?'}`,
     parsed.missing.length ? `Couldn’t read: ${parsed.missing.join(', ')}` : '',
     result ? `\nResult: ${result.message}` : '\nDry run only. Tick “Apply it” to save.',
   ];
   return result?.status === 'failed' ? { error: lines.filter(Boolean).join('\n') } : { ok: lines.filter(Boolean).join('\n') };
+}
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Saves the Fresha team member → chamber mapping. Field alias_<id> = resource id or "none". */
+export async function saveChamberMapAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('import.run');
+  const { ip } = await requestMeta();
+  const changes: { aliasId: string; resourceId: string | null }[] = [];
+  for (const [k, v] of form.entries()) {
+    const m = k.match(/^alias_(.+)$/);
+    if (!m || !UUID.test(m[1])) continue;
+    const val = String(v);
+    if (val !== 'none' && !UUID.test(val)) continue;
+    changes.push({ aliasId: m[1], resourceId: val === 'none' ? null : val });
+  }
+  if (!changes.length) return { error: 'Nothing to save yet. Import an appointments CSV first.' };
+  const result = await tenantDb(s, async (db) => {
+    let moved = 0;
+    let changed = 0;
+    for (const c of changes) {
+      const cur = await db.one<{ resource_id: string | null; confirmed: boolean }>(
+        'SELECT resource_id, confirmed FROM resource_aliases WHERE id = $1', [c.aliasId],
+      );
+      if (!cur) continue;
+      if (c.resourceId) {
+        const ok = await db.one('SELECT 1 FROM resources WHERE id = $1', [c.resourceId]);
+        if (!ok) continue;
+      }
+      if (cur.resource_id === c.resourceId && cur.confirmed) continue;
+      const r = await setResourceAlias(db, c.aliasId, c.resourceId);
+      if (!r) continue;
+      if (cur.resource_id !== c.resourceId) {
+        changed++;
+        moved += r.bookingsMoved;
+        await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'import.chamber_mapping', entity: 'resource_alias', entityId: c.aliasId, detail: { name: r.name, resourceId: c.resourceId }, ip });
+      }
+    }
+    return { moved, changed };
+  });
+  revalidatePath('/import');
+  revalidatePath('/calendar');
+  return {
+    ok: result.changed
+      ? `Saved. ${result.changed} ${result.changed === 1 ? 'name' : 'names'} changed, ${result.moved} past ${result.moved === 1 ? 'booking' : 'bookings'} moved to the new chamber.`
+      : 'Saved. The mapping is confirmed as it is.',
+  };
 }

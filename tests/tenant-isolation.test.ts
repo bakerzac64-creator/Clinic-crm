@@ -12,7 +12,7 @@ import { loadEnv } from '../scripts/env';
 import type { Db } from '@/lib/db';
 import { parseFreshaAppointmentsCsv, parseFreshaClientsCsv } from '@/lib/fresha/csv';
 import { parseFreshaBookingEmail } from '@/lib/fresha/email';
-import { applyBookingEmail, importFreshaAppointments, importFreshaClients } from '@/lib/fresha/import';
+import { applyBookingEmail, importFreshaAppointments, importFreshaClients, setResourceAlias } from '@/lib/fresha/import';
 
 loadEnv();
 const url = process.env.DATABASE_URL;
@@ -180,6 +180,67 @@ d('Fresha import into the database', () => {
       expect(r2).toMatchObject({ status: 'applied', bookingId: r1.bookingId });
       const b = await db.one<{ status: string }>('SELECT status FROM bookings WHERE id = $1', [r1.bookingId]);
       expect(b?.status).toBe('cancelled');
+    });
+  });
+
+  it('maps Fresha team members to chambers, remembers the mapping and lets staff change it', async () => {
+    await asTenant(hbot, async (_c, db) => {
+      const appts = parseFreshaAppointmentsCsv(fx('fresha-appointments-screen-sample.csv'), 'Australia/Brisbane');
+      await importFreshaAppointments(db, hbot, appts.rows);
+      const chamberOf = async (ref: string) =>
+        (await db.one<{ name: string | null }>(
+          `SELECT r.name FROM bookings b LEFT JOIN resources r ON r.id = b.resource_id WHERE b.external_id = $1`, [ref],
+        ))?.name ?? null;
+      // Team member "Chamber 1 Seated Hyperbarics Seated" wins over the service name "…Chamber 2".
+      expect(await chamberOf('A1B2C3D4')).toBe('Chamber 1');
+      expect(await chamberOf('E5F6A7B8')).toBe('Chamber 2');
+      expect(await chamberOf('C9D0E1F2')).toBe('Chamber 3');
+      const aliases = await db.query<{ id: string; external_name: string; confirmed: boolean }>(
+        `SELECT id, external_name, confirmed FROM resource_aliases ORDER BY external_name`,
+      );
+      expect(aliases.map((a) => a.external_name)).toEqual([
+        'Chamber 1 Seated Hyperbarics Seated', 'Chamber 2 Seated Hyperbaric Seated Chamber 2', 'Chamber 3 Lying Hyperbaric Lying Chamber Lying Chamber',
+      ]);
+      expect(aliases.every((a) => !a.confirmed)).toBe(true);
+      // No new chambers were made: the demo clinic's Chamber 1-3 were reused.
+      const chambers = await db.query(`SELECT 1 FROM resources WHERE kind = 'chamber'`);
+      expect(chambers).toHaveLength(3);
+
+      // Staff say the "Chamber 1 …" team member is really Chamber 3: past bookings move, and new emails follow.
+      const ch3 = (await db.one<{ id: string }>(`SELECT id FROM resources WHERE name = 'Chamber 3'`))!.id;
+      const r = await setResourceAlias(db, aliases[0].id, ch3);
+      expect(r?.bookingsMoved).toBe(2); // A1B2C3D4 and D3E4F5A6
+      expect(await chamberOf('A1B2C3D4')).toBe('Chamber 3');
+
+      const email = parseFreshaBookingEmail(
+        { subject: 'New booking: Casey Fictional on Wed, 2 Dec 2026 at 10:00am', from: null,
+          text: 'Service: 60 min session with Chamber 1 Seated Hyperbarics Seated\nRef: #EMAIL02' },
+        'Australia/Brisbane',
+      );
+      expect(email.teamMember).toBe('Chamber 1 Seated Hyperbarics Seated');
+      await applyBookingEmail(db, hbot, email);
+      expect(await chamberOf('EMAIL02')).toBe('Chamber 3');
+
+      // A cancel email with no team member keeps the chamber.
+      await applyBookingEmail(db, hbot, parseFreshaBookingEmail({ subject: 'Booking cancelled', from: null, text: 'Client: Casey Fictional\nRef: EMAIL02' }, 'Australia/Brisbane'));
+      expect(await chamberOf('EMAIL02')).toBe('Chamber 3');
+
+      // A real person as team member is "not a chamber".
+      const person = parseFreshaAppointmentsCsv(
+        'Appt. ref.,Client,Team member,Scheduled date,Duration (mins),Status\nP1,Test Person One,Mathew Example,"30 Nov 2026, 9:00am",30min,Booked\n',
+        'Australia/Brisbane',
+      );
+      await importFreshaAppointments(db, hbot, person.rows);
+      expect(await chamberOf('P1')).toBeNull();
+    });
+  });
+
+  it('keeps chamber mappings per clinic', async () => {
+    await asTenant(hbot, async (c, db) => {
+      await db.query(`INSERT INTO resource_aliases (clinic_id, external_name) VALUES ($1, 'Chamber 9')`, [hbot]);
+      await c.query("SELECT set_config('app.clinic_id', $1, true)", [cryo]);
+      expect(await db.query('SELECT 1 FROM resource_aliases')).toHaveLength(0);
+      await expect(db.query(`INSERT INTO resource_aliases (clinic_id, external_name) VALUES ($1, 'x')`, [hbot])).rejects.toThrow();
     });
   });
 });
