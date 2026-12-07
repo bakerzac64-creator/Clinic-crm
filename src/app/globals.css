@@ -245,3 +245,28 @@ details.faq > summary { cursor: pointer; }
 .bubble.out { align-self: flex-end; background: var(--accent-soft); }
 .bubble.held { align-self: flex-end; background: transparent; border: 1px dashed var(--warn); color: var(--muted); }
 .bubble .meta { display: block; font-size: 11px; color: var(--muted); margin-top: 4px; }
+
+/* Dashboard boxes: each person's own order, widths and hidden boxes */
+.dash-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.dash-box { min-width: 0; }
+.dash-box > .card { height: 100%; }
+.dash-box.size-full { grid-column: span 4; }
+.dash-box.size-half { grid-column: span 2; }
+.dash-box.size-quarter { grid-column: span 1; }
+@media (max-width: 1100px) {
+  .dash-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .dash-box.size-full, .dash-box.size-half { grid-column: span 2; }
+}
+@media (max-width: 520px) {
+  .dash-grid { grid-template-columns: minmax(0, 1fr); }
+  .dash-box.size-full, .dash-box.size-half, .dash-box.size-quarter { grid-column: span 1; }
+}
+.dash-toolbar { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; justify-content: space-between; margin-bottom: 14px; border-color: var(--accent); }
+.dash-toolbar-buttons { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.dash-grid.editing { align-items: stretch; }
+.dash-tile { display: flex; flex-direction: column; gap: 10px; justify-content: space-between; border-style: dashed; user-select: none; cursor: grab; min-height: 92px; }
+.dash-tile.dragging { opacity: .6; border-color: var(--accent); background: var(--accent-soft); cursor: grabbing; }
+.dash-tile-head { display: flex; gap: 8px; align-items: center; }
+.dash-tile-actions { display: flex; gap: 6px; flex-wrap: wrap; }
+.dash-handle { touch-action: none; cursor: grab; background: transparent; color: var(--muted); border: 1px solid var(--line); font-size: 18px; line-height: 1; padding: 6px 9px; min-width: 40px; min-height: 40px; }
+.dash-hidden { display: flex; gap: 8px; flex-wrap: wrap; }
