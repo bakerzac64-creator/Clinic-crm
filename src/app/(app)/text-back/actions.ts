@@ -4,7 +4,10 @@ import { revalidatePath } from 'next/cache';
 import type { ActionResult } from '@/components/ActionForm';
 import { audit } from '@/lib/audit';
 import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { withTenant } from '@/lib/db';
+import { aiClient } from '@/lib/textback/ai';
 import { addStarterFaqs, deleteFaq, saveFaq } from '@/lib/textback/faq';
+import { handleMissedCall, OUTCOME_LABELS } from '@/lib/textback/missed';
 import { disconnectSms, loadSmsCredentials, mobileMessageSender, saveSmsCredentials } from '@/lib/textback/sms';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
@@ -95,4 +98,39 @@ export async function addStarterFaqsAction(_prev: ActionResult): Promise<ActionR
   const n = await tenantDb(s, (db) => addStarterFaqs(db, s.clinic.id, s.user.id));
   revalidatePath('/text-back');
   return n ? { ok: `Added ${n} starter questions. Fill in each answer, then approve it.` } : { ok: 'You already have all the starter questions.' };
+}
+
+export async function saveMissedCallsAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('settings.manage');
+  const enabled = form.get('missed_calls_enabled') === 'on';
+  const raw = str(form, 'forward_number').replace(/\D/g, '');
+  const forward = raw ? (/^0[2-478]\d{8}$/.test(raw) ? `+61${raw.slice(1)}` : /^61[2-478]\d{8}$/.test(raw) ? `+${raw}` : null) : null;
+  if (raw && !forward) return { error: 'That Tendwise number doesn’t look like an Australian number.' };
+  if (enabled && !forward) return { error: 'Add your Tendwise number first: it’s where your phone forwards missed calls.' };
+  const { ip } = await requestMeta();
+  await tenantDb(s, async (db) => {
+    await db.query(
+      `INSERT INTO textback_settings (clinic_id, missed_calls_enabled, forward_number, updated_by) VALUES ($1, $2, $3, $4)
+       ON CONFLICT (clinic_id) DO UPDATE SET missed_calls_enabled = $2, forward_number = $3, updated_by = $4`,
+      [s.clinic.id, enabled, forward, s.user.id],
+    );
+    await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'textback.settings_changed', detail: { missed_calls: enabled }, ip });
+  });
+  revalidatePath('/text-back');
+  return { ok: enabled ? 'Missed-call texts are on. Now set up forwarding on your phone with the codes below.' : 'Saved. Missed-call texts are off.' };
+}
+
+/** Test mode only: pretend a call from this number was missed. */
+export async function simulateMissedCallAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('settings.manage');
+  const raw = str(form, 'from').replace(/\D/g, '');
+  const from = /^0\d{9}$/.test(raw) ? `+61${raw.slice(1)}` : /^61\d{9}$/.test(raw) ? `+${raw}` : raw === '' ? 'anonymous' : null;
+  if (!from) return { error: 'Type an Australian number, or leave it blank for a private number.' };
+  const live = await tenantDb(s, (db) => loadSmsCredentials(db));
+  if (live) return { error: 'Your SMS account is connected, so test calls are off. Ring your own number from another phone and don’t answer.' };
+  const d = await handleMissedCall(s.clinic.id, { callSid: `sim-${Date.now()}`, from }, {
+    withDb: (fn) => withTenant({ clinicId: s.clinic.id, userId: s.user.id }, fn), ai: aiClient(),
+  });
+  revalidatePath('/text-back');
+  return { ok: `Test call logged: ${OUTCOME_LABELS[d.outcome]}.${d.clientId ? ' Open the caller from the list below to reply as them.' : ''}` };
 }

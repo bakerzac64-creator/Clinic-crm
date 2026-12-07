@@ -84,11 +84,11 @@ export async function updateClientAction(_prev: ActionResult, form: FormData): P
   await tenantDb(s, async (db) => {
     await db.query(
       `UPDATE clients SET first_name = $2, last_name = $3, source = $4, referral_partner_id = $5, notes = $6,
-         tags = $7
+         tags = $7, no_auto_text = $8
        WHERE id = $1`,
       [id, str(form, 'first_name'), str(form, 'last_name') || null, str(form, 'source') || null,
        str(form, 'referral_partner_id') || null, notes,
-       str(form, 'tags').split(',').map((t) => t.trim()).filter(Boolean)],
+       str(form, 'tags').split(',').map((t) => t.trim()).filter(Boolean), form.get('no_auto_text') === 'on'],
     );
     if (canContact) {
       await db.query(`UPDATE clients SET phone = $2, phone_e164 = $3, email = $4 WHERE id = $1`, [id, phone, normalizeAuPhone(phone), email]);

@@ -23,7 +23,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
     const client = await db.one<{
       id: string; first_name: string; last_name: string | null; phone: string | null; email: string | null;
       lifecycle_stage: LifecycleStage; source: string | null; referral_partner_id: string | null; tags: string[];
-      notes: string | null; last_visit_at: Date | null; phone_e164: string | null; created_at: Date; partner: string | null; source_system: string | null;
+      notes: string | null; no_auto_text: boolean; last_visit_at: Date | null; phone_e164: string | null; created_at: Date; partner: string | null; source_system: string | null;
     }>(
       `SELECT c.*, rp.name AS partner FROM clients c LEFT JOIN referral_partners rp ON rp.id = c.referral_partner_id
        WHERE c.id = $1 AND c.deleted_at IS NULL`,
@@ -163,6 +163,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
                   <textarea name="notes" defaultValue={c.notes ?? ''} />
                 </div>
                 <div className="field small"><label><input type="checkbox" name="confirm_notes" /> Save anyway if the notes are flagged (they’re not clinical)</label></div>
+                <div className="field small"><label><input type="checkbox" name="no_auto_text" defaultChecked={c.no_auto_text} /> Never send them an automatic missed-call text (family, suppliers and so on)</label></div>
               </ActionForm>
             ) : (
               <table>
