@@ -117,4 +117,9 @@ tests/                unit + database tests, Fresha fixtures
 3. Cliniko adapter (real API) behind the same import interface.
 4. **Fund-ready receipts (optional per clinic)** so clients can claim private health rebates themselves in their fund's app: a provider number and registration type per practitioner, a health fund item code per service, and receipts that show the provider's name and number, item code, date and amount paid. Off by default. Hyperbaric O2 Health won't use it (no registered practitioners), but clinics with physio or remedial massage staff would. No HICAPS/Tyro integration yet.
 
-Before the pilot: run one real Fresha online-booking notification email through the email reader (the client and appointments CSV formats were checked against real exports on 30 Nov 2026).
+Fresha emails the reader understands (checked against real ones from the pilot clinic, 10 Dec 2026; fixtures are anonymised):
+- **New appointment** (online booking): no labels and no booking ref. The booking is keyed on client + start time until the appointments CSV brings its ref, and a later cancellation email finds it the same way.
+- **New client messages**: each message becomes a needs-a-reply to-do (channel "Fresha message"); staff reply in Fresha. The message text is kept on the to-do only, not in the email log.
+- **Daily summary**: totals only, no appointment list, so it's logged and ignored. **Monthly summary**: saved as the dashboard baseline.
+- Copies forwarded by hand ("Begin forwarded message", "Fwd:") are unwrapped first.
+Still unseen: Fresha's real reschedule and cancellation wording (assumed to follow the New appointment layout).

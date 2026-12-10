@@ -90,7 +90,7 @@ export async function testEmailAction(_prev: ActionResult, form: FormData): Prom
   const dryRun = form.get('apply') !== 'on';
   const isHtml = /<(table|td|div|span|p)\b/i.test(raw);
   const input = subject ? (isHtml ? { subject, html: raw } : { subject, text: raw }) : raw;
-  const { parsed, result, summary } = await processInboundEmail(s.clinic.id, input, { userId: s.user.id, dryRun });
+  const { parsed, result, summary, messages } = await processInboundEmail(s.clinic.id, input, { userId: s.user.id, dryRun });
   if (summary !== undefined) {
     if (!summary) return { error: 'This looks like a Fresha monthly summary, but the figures couldn’t be read. Try pasting the raw email source.' };
     const m = (c: number | null) => (c === null ? '?' : money(c));
@@ -103,6 +103,16 @@ export async function testEmailAction(_prev: ActionResult, form: FormData): Prom
     if (!dryRun) revalidatePath('/dashboard');
     return { ok: lines.join('\n') };
   }
+  if (messages?.length && result) {
+    const lines = [
+      'Fresha client message',
+      ...messages.map((m) => `${m.clientName}: “${m.message}”`),
+      `\n${result.message}${dryRun ? '\nDry run only. Tick “Apply it” to add it to the to-do list.' : '. Reply to them in Fresha, then tick it off.'}`,
+    ];
+    if (!dryRun) revalidatePath('/todo');
+    return { ok: lines.join('\n') };
+  }
+  if (!parsed && result) return result.status === 'failed' ? { error: result.message } : { ok: result.message };
   if (!parsed) return { error: 'Couldn’t read that email.' };
   const lines = [
     `Event: ${parsed.kind}`,

@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { parseFreshaAppointmentsCsv, parseFreshaClientsCsv } from '@/lib/fresha/csv';
-import { htmlToText, parseFreshaBookingEmail, readInboundEmail } from '@/lib/fresha/email';
+import { htmlToText, isDailySummary, parseClientMessages, parseFreshaBookingEmail, readInboundEmail } from '@/lib/fresha/email';
 import {
   mapFreshaStatus, parseDurationMinutes, parseLocalDateTime, parseMoneyCents, zonedTimeToUtc,
 } from '@/lib/fresha/parse-utils';
@@ -183,6 +183,53 @@ describe('Fresha booking notification emails', () => {
     const p = parseFreshaBookingEmail(
       readInboundEmail({ subject: 'New client message in Demo Hyperbaric Clinic', html: fx('email-client-message.html') }), BNE, REF);
     expect(p.kind).toBe('unknown');
+  });
+  it('reads Fresha\'s real "New appointment" layout (no labels, no ref)', () => {
+    const e = readInboundEmail({ subject: 'New appointment', from: 'Demo Recovery Centre <mail@updates.fresha.com>', html: fx('fresha-new-appointment-FAKE.html') });
+    const p = parseFreshaBookingEmail(e, BNE, REF);
+    expect(p).toMatchObject({
+      kind: 'created', ref: null, clientName: 'Robin Fixture', clientEmail: 'robin.fixture@example.com',
+      clientPhoneE164: '+61491570156', service: 'Hyperbaric Session Chamber 1', teamMember: 'Chamber 1 Seated Hyperbarics Seated',
+      missing: [],
+    });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-10T01:00:00.000Z'); // 11:00am Brisbane
+  });
+  it('unwraps a notification the clinic forwarded by hand', () => {
+    const e = readInboundEmail(fx('fresha-new-appointment-forwarded-FAKE.txt'));
+    expect(e.subject).toBe('New appointment');
+    expect(e.from).toContain('mail@updates.fresha.com');
+    expect(e.text).not.toMatch(/iPhone|owner@demo-clinic/);
+    const p = parseFreshaBookingEmail(e, BNE, REF);
+    expect(p).toMatchObject({ kind: 'created', clientName: 'Robin Fixture', clientEmail: 'robin.fixture@example.com', clientPhoneE164: '+61491570156' });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-10T01:00:00.000Z');
+  });
+  it('takes the inner subject from an Outlook-style "Fwd:" with labels on their own lines', () => {
+    const e = readInboundEmail({
+      subject: 'Fwd: New appointment',
+      text: 'FYI\n-----Original Message-----\nFrom:\nFresha <mail@updates.fresha.com>\nSubject:\nNew appointment\n\nThe following appointment has been cancelled\n'
+        + 'Hyperbaric Session with Chamber 2\nFriday, 11 Dec 2026, 2:30pm\nCustomer details:\nRobin Fixture\nrobin.fixture@example.com',
+    });
+    expect(e.subject).toBe('New appointment');
+    const p = parseFreshaBookingEmail(e, BNE, REF);
+    expect(p).toMatchObject({ kind: 'cancelled', clientName: 'Robin Fixture', service: 'Hyperbaric Session', teamMember: 'Chamber 2' });
+    expect(p.startsAt?.toISOString()).toBe('2026-12-11T04:30:00.000Z');
+  });
+  it('reads Fresha client messages (and never as a booking)', () => {
+    const e = readInboundEmail({ subject: 'New client messages in Demo Recovery Centre', html: fx('fresha-client-messages-FAKE.html') });
+    expect(parseFreshaBookingEmail(e, BNE, REF).kind).toBe('unknown');
+    expect(parseClientMessages(e)).toEqual([{
+      clientName: 'Robin Fixture',
+      message: 'Hi, I’ve just rung and left a message. Wondering if I could reschedule to 11am. Plus I would like to book a friend in at the same time. Thank you',
+    }]);
+    // The older single-message wording reads too.
+    const old = readInboundEmail({ subject: 'New client message in Demo Hyperbaric Clinic', html: fx('email-client-message.html') });
+    expect(parseClientMessages(old)).toMatchObject([{ clientName: 'Pat Sample' }]);
+  });
+  it('recognises the daily summary as totals only', () => {
+    const e = readInboundEmail({ subject: 'Daily summary for Demo Recovery Centre - 9 Dec 2026', html: fx('fresha-daily-summary-FAKE.html') });
+    expect(isDailySummary(e.subject, e.text)).toBe(true);
+    expect(isDailySummary('', e.text)).toBe(true);
+    expect(parseFreshaBookingEmail(e, BNE, REF).kind).toBe('unknown');
   });
   it('converts HTML to text with entities', () => {
     expect(htmlToText('<p>A &amp; B</p>C&nbsp;D')).toBe('A & B\nC D');

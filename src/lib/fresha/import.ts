@@ -190,6 +190,15 @@ export async function upsertBooking(db: Db, clinicId: string, b: BookingInput): 
   const { resourceId, key: resourceKey } = await resolveResource(db, clinicId, { resource: b.resource, teamMember: b.teamMember });
   const duration = b.durationMin ?? svc?.duration_min ?? 30;
   const endsAt = new Date(b.startsAt.getTime() + duration * 60000);
+  // A booking first seen in a notification email (no ref) gets its Fresha ref when the CSV brings it.
+  if (b.ref) {
+    await db.query(
+      `UPDATE bookings SET external_id = $2
+       WHERE source_system = $1 AND external_id LIKE 'auto:%' AND client_id = $3 AND starts_at = $4
+         AND NOT EXISTS (SELECT 1 FROM bookings x WHERE x.source_system = $1 AND x.external_id = $2)`,
+      [SOURCE, b.ref, b.clientId, b.startsAt],
+    );
+  }
   const externalId =
     b.ref ?? 'auto:' + createHash('sha1').update(`${b.clientId}|${b.startsAt.toISOString()}|${b.service ?? ''}`).digest('hex').slice(0, 20);
 
@@ -295,8 +304,20 @@ export async function applyBookingEmail(db: Db, clinicId: string, p: ParsedBooki
     newClient = true;
   }
 
+  // Fresha's notification has no ref: a cancel or repeat of a known booking is matched on client + start time.
+  let ref = p.ref;
+  if (!ref && !newClient) {
+    const same = await db.one<{ external_id: string }>(
+      `SELECT external_id FROM bookings
+       WHERE source_system = $1 AND client_id = $2 AND starts_at = $3 AND external_id IS NOT NULL
+       ORDER BY (status = 'booked') DESC, created_at DESC LIMIT 1`,
+      [SOURCE, clientId, p.startsAt],
+    );
+    ref = same?.external_id ?? null;
+  }
+
   const b = await upsertBooking(db, clinicId, {
-    ref: p.ref, clientId, service: p.service, resource: p.resource, teamMember: p.teamMember, startsAt: p.startsAt,
+    ref, clientId, service: p.service, resource: p.resource, teamMember: p.teamMember, startsAt: p.startsAt,
     durationMin: p.durationMin, status: p.kind === 'cancelled' ? 'cancelled' : 'booked', priceCents: p.priceCents,
   });
 
