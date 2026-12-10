@@ -112,7 +112,9 @@ export default async function SettingsPage() {
               </div>
             </ActionForm>
             <div style={{ marginTop: 10 }}>
-              <ActionForm action={sendTestEmailAction} submitLabel="Send me a test email" pendingLabel="Sending…"><span /></ActionForm>
+              <ActionForm action={sendTestEmailAction} submitLabel="Send a test email" pendingLabel="Sending…">
+                <div className="field"><label>Send a test to</label><input name="to" type="email" maxLength={200} placeholder={s.user.email} /></div>
+              </ActionForm>
             </div>
             {suppressions.length > 0 && (
               <>
