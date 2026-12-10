@@ -502,7 +502,7 @@ Give us a call and we'll do our best to fit you in.` }]);
          dir === 'in' ? 'client' : 'ai', dir === 'in' ? [] : ['test_mode'], at]);
     }
     if (sc.status === 'handoff') {
-      await q(`INSERT INTO tasks (clinic_id, title, client_id, lead_id, origin, due_at) VALUES ($1, $2, $3, $4, 'ai', $5)`,
+      await q(`INSERT INTO tasks (clinic_id, title, client_id, lead_id, origin, kind, channel, due_at, created_at, updated_at) VALUES ($1, $2, $3, $4, 'ai', 'needs_reply', 'sms', $5, $5, $5)`,
         [hbot, `Text back ${l.first_name}: ${sc.reason}`, l.client_id, l.lead_id, new Date(l.created_at.getTime() + 200_000)]);
     }
   }
@@ -537,7 +537,7 @@ Give us a call and we'll do our best to fit you in.` }]);
   const pat = new Date(now.getTime() - 26 * 3600_000);
   await q(`INSERT INTO missed_calls (clinic_id, call_sid, outcome, recording_seconds, voicemail_text, created_at) VALUES ($1, 'CAdemo0002', 'private', 14, $2, $3)`,
     [hbot, 'Hi it’s Pat, just wanting to know if you do gift vouchers. Call me on oh four nine one five seven oh, three one one. Thanks.', pat]);
-  await q(`INSERT INTO tasks (clinic_id, title, origin, due_at) VALUES ($1, 'Missed call from a private number (voicemail: Pat, gift vouchers)', 'ai', $2)`, [hbot, pat]);
+  await q(`INSERT INTO tasks (clinic_id, title, origin, kind, channel, due_at, created_at, updated_at) VALUES ($1, 'Missed call from a private number (voicemail: Pat, gift vouchers)', 'ai', 'needs_reply', 'call', $2, $2, $2)`, [hbot, pat]);
 }
 
 // Website form snippet for the demo clinic.

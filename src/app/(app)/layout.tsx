@@ -1,4 +1,4 @@
-import { requireClinicUser } from '@/lib/auth/session';
+import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { withAuthDb } from '@/lib/db';
 import { ROLE_LABELS, type Permission } from '@/lib/permissions';
 import { logoutAction } from '../(auth)/actions';
@@ -7,10 +7,13 @@ import { dateTime } from '@/lib/format';
 import { FeedbackButton } from './FeedbackButton';
 import { AssistantPanel } from './AssistantPanel';
 import { assistantConfigured, NOT_SET_UP } from '@/lib/assistant/run';
+import { countNeedsReply, loadOpenTasks } from '@/lib/tasks';
+import { NeedsReplyBell } from '@/components/NeedsReplyBell';
 import { storageKey } from '@/lib/assistant/saved-chat';
 
 const NAV: { href: string; label: string; perm?: Permission }[] = [
   { href: '/dashboard', label: 'Dashboard', perm: 'dashboard.view' },
+  { href: '/todo', label: 'To-do', perm: 'clients.read' },
   { href: '/calendar', label: 'Calendar', perm: 'clients.read' },
   { href: '/clients', label: 'Clients', perm: 'clients.read' },
   { href: '/pipeline', label: 'Pipeline', perm: 'leads.read' },
@@ -29,6 +32,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
   const clinicCount = await withAuthDb(s.user.id, (db) =>
     db.one<{ n: number }>(`SELECT count(*) AS n FROM memberships WHERE user_id = $1 AND status = 'active'`, [s.user.id]),
   );
+  // The bell: people waiting on a reply from a person (support sessions don't get it).
+  const bell = !s.support && s.permissions.has('clients.read')
+    ? await tenantDb(s, async (db) => ({ count: await countNeedsReply(db), items: await loadOpenTasks(db, { needsReplyOnly: true, limit: 6 }) }))
+    : null;
   return (
     <div className="shell">
       <aside className="sidebar">
@@ -60,6 +67,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         </div>
       </aside>
       <main className="main">
+        {bell && (
+          <div className="topbar">
+            <NeedsReplyBell count={bell.count} items={bell.items} tz={s.clinic.timezone} />
+          </div>
+        )}
         {s.support && (
           <div className="notice warn row" style={{ justifyContent: 'space-between', flexWrap: 'wrap', gap: 8 }}>
             <span>

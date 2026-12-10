@@ -61,7 +61,11 @@ export type AuditAction =
   | 'campaign.cancelled'
   | 'textback.staff_reply'
   | 'textback.paused'
-  | 'textback.resumed';
+  | 'textback.resumed'
+  | 'textback.booking_link'
+  | 'phone_ai.booking_link'
+  | 'phone_ai.needs_reply'
+  | 'task.done';
 
 /**
  * Append-only audit trail. Pass clinicId = null for platform-level events
