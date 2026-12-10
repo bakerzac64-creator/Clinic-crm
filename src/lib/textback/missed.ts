@@ -17,6 +17,7 @@ import { audit } from '../audit';
 import { findClinicalWording } from '../clinical';
 import type { Db } from '../db';
 import { findClient } from '../fresha/import';
+import { raiseNeedsReply } from '../tasks';
 import { deliver, insertIn, insertOut, loadSettings, openConversation, smsOptedOut, type Deps } from './engine';
 import { isAuMobile, knownCallerText, missedCallText } from './guard';
 import { callerE164, isWithheld } from './voice';
@@ -62,10 +63,7 @@ export async function decideMissedCall(db: Db, clinicId: string, call: MissedCal
        VALUES ($1, $2, $3, $4, $5, $6, coalesce($7, now()))`,
       [clinicId, call.callSid, e164, extra.clientId ?? null, extra.conversationId ?? null, outcome, call.at ?? null],
     );
-    if (extra.task) {
-      await db.query(`INSERT INTO tasks (clinic_id, title, client_id, origin, due_at) VALUES ($1, $2, $3, 'ai', now())`,
-        [clinicId, extra.task.slice(0, 200), extra.clientId ?? null]);
-    }
+    if (extra.task) await raiseNeedsReply(db, { clinicId, clientId: extra.clientId ?? null, title: extra.task, channel: 'call' });
   };
 
   if (!e164) {
@@ -181,8 +179,7 @@ export async function saveVoicemail(db: Db, clinicId: string, v: { callSid: stri
       await db.query(`UPDATE conversations SET status = 'handoff', handoff_reason = 'Left a voicemail' WHERE id = $1 AND status = 'ai'`, [row.conversation_id]);
     }
     const name = (await db.one<{ first_name: string }>(`SELECT first_name FROM clients WHERE id = $1`, [row.client_id]))?.first_name ?? 'caller';
-    await db.query(`INSERT INTO tasks (clinic_id, title, client_id, origin, due_at) VALUES ($1, $2, $3, 'ai', now())`,
-      [clinicId, `Voicemail from ${name}: “${transcript.slice(0, 80)}”`, row.client_id]);
+    await raiseNeedsReply(db, { clinicId, clientId: row.client_id, title: `Voicemail from ${name}: “${transcript.slice(0, 80)}”`, channel: 'call' });
   }
   return true;
 }

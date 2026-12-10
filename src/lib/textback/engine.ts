@@ -19,9 +19,10 @@ import { withTenant, type Db } from '../db';
 import { aiClient, draftReply, reviewDraft, type ChatLine, type TextbackClient } from './ai';
 import {
   checkDraft, classifyInbound, handoffText, HANDOFF_LABELS, introText, isAuMobile, MAX_AI_MESSAGES, STAFF_PAUSE_HOURS,
-  withBookingLink, type InboundKind,
+  withBookingLink, wantsToBook, bookingLinkText, BOOKING_LINK_REPEAT_MINUTES, type InboundKind,
 } from './guard';
 import { senderFor, type InboundEvent, type SmsSender } from './sms';
+import { closeNeedsReply, raiseNeedsReply } from '../tasks';
 
 export { SMS_CONSENT_WORDING } from './consent';
 
@@ -216,10 +217,7 @@ export async function handoff(clinicId: string, conversationId: string, kind: Ex
       [conversationId, reason.slice(0, 200)],
     );
     if (!conv) return null;
-    await db.query(
-      `INSERT INTO tasks (clinic_id, title, client_id, lead_id, origin, due_at) VALUES ($1, $2, $3, $4, 'ai', now())`,
-      [clinicId, `Text back ${conv.first_name}: ${reason}`.slice(0, 200), conv.client_id, conv.lead_id],
-    );
+    await raiseNeedsReply(db, { clinicId, clientId: conv.client_id, leadId: conv.lead_id, title: `Text back ${conv.first_name}: ${reason}`, channel: 'sms' });
     await audit(db, { clinicId, userId: null, actorKind: 'system', action: 'textback.handoff', entity: 'conversation', entityId: conversationId, detail: { kind, reason } });
     return insertOut(db, { clinicId, clientId: conv.client_id, conversationId, body: handoffText(kind), author: 'ai' });
   });
@@ -258,7 +256,10 @@ export async function runTurn(clinicId: string, conversationId: string, deps: De
     await handoff(clinicId, conversationId, kind, HANDOFF_LABELS[kind], deps);
     return 'handoff';
   }
+  // They want to book: the booking link goes out even when the AI can't answer.
+  const bookingIntent = !!st.booking_url && wantsToBook(last.body);
   const aiSent = msgs.filter((m) => m.direction === 'out' && m.author === 'ai').length;
+  if (bookingIntent && (!deps.ai || !faqs.length)) return sendBookingLink(clinicId, conversationId, conv.first_name, deps);
   const stop = !deps.ai ? 'AI replies aren’t switched on yet'
     : !faqs.length ? 'No approved FAQ answers yet'
     : aiSent >= MAX_AI_MESSAGES ? 'Long conversation, over to the team'
@@ -273,6 +274,7 @@ export async function runTurn(clinicId: string, conversationId: string, deps: De
   try {
     draft = await draftReply({ clinicName: st.clinic_name, firstName: conv.first_name, faqs, bookingUrl: st.booking_url, hoursText: st.hours_text, history }, deps.ai!, deps.env);
   } catch {
+    if (bookingIntent) return sendBookingLink(clinicId, conversationId, conv.first_name, deps);
     await handoff(clinicId, conversationId, 'other', 'AI was unavailable', deps);
     return 'handoff';
   }
@@ -301,7 +303,7 @@ export async function runTurn(clinicId: string, conversationId: string, deps: De
     return 'held';
   }
 
-  const text = withBookingLink(check.text, st.booking_url, draft.includeBookingLink);
+  const text = withBookingLink(check.text, st.booking_url, draft.includeBookingLink || bookingIntent);
   const msgId = await deps.withDb(async (db) => {
     // A person may have stepped in while the AI was thinking.
     const still = await db.one<{ ok: boolean }>(
@@ -314,6 +316,34 @@ export async function runTurn(clinicId: string, conversationId: string, deps: De
   if (!msgId) return 'skipped';
   await deliver(msgId, deps);
   return 'sent';
+}
+
+/**
+ * They said they want to book: text the clinic's booking link (no AI needed).
+ * If the link went out only minutes ago and they still want to book, they're
+ * probably stuck, so a person takes over instead of sending it again.
+ */
+export async function sendBookingLink(clinicId: string, conversationId: string, firstName: string, deps: Deps): Promise<TurnResult> {
+  const r = await deps.withDb(async (db) => {
+    const st = await loadSettings(db);
+    const conv = await db.one<{ client_id: string; recent: boolean; ok: boolean }>(
+      `SELECT client_id,
+              coalesce(booking_link_sent_at > now() - make_interval(mins => $2), false) AS recent,
+              (status = 'ai' AND (ai_paused_until IS NULL OR ai_paused_until <= now())) AS ok
+       FROM conversations WHERE id = $1`, [conversationId, BOOKING_LINK_REPEAT_MINUTES],
+    );
+    if (!st?.booking_url || !conv?.ok) return { r: 'skipped' as const };
+    if (conv.recent) return { r: 'handoff' as const };
+    await db.query(`UPDATE conversations SET booking_link_sent_at = now() WHERE id = $1`, [conversationId]);
+    await audit(db, { clinicId, userId: null, actorKind: 'system', action: 'textback.booking_link', entity: 'conversation', entityId: conversationId });
+    return { r: 'sent' as const, id: await insertOut(db, { clinicId, clientId: conv.client_id, conversationId, body: bookingLinkText(firstName, st.booking_url), author: 'ai' }) };
+  });
+  if (r.r === 'handoff') {
+    await handoff(clinicId, conversationId, 'other', 'Wants to book, link already sent', deps);
+    return 'handoff';
+  }
+  if (r.r === 'sent') await deliver(r.id, deps);
+  return r.r;
 }
 
 export type InboundResult = 'duplicate' | 'unknown_sender' | 'opted_out' | 'stored' | TurnResult;
@@ -335,10 +365,7 @@ export async function storeInbound(clinicId: string, ev: InboundEvent, deps: Dep
       `SELECT id, first_name FROM clients WHERE phone_e164 = $1 AND deleted_at IS NULL ORDER BY created_at LIMIT 1`, [ev.from],
     );
     if (!client) {
-      await db.query(
-        `INSERT INTO tasks (clinic_id, title, origin, due_at) VALUES ($1, $2, 'ai', now())`,
-        [clinicId, `Text from a number not in the CRM (ending ${ev.from.slice(-3)}): “${ev.text.slice(0, 80)}”`],
-      );
+      await raiseNeedsReply(db, { clinicId, clientId: null, title: `Text from a number not in the CRM (ending ${ev.from.slice(-3)}): “${ev.text.slice(0, 80)}”`, channel: 'sms' });
       return { r: 'unknown_sender' as const };
     }
     const open = await openConversation(db, client.id);
@@ -360,12 +387,9 @@ export async function storeInbound(clinicId: string, ev: InboundEvent, deps: Dep
     }
     await insertIn(db, { clinicId, clientId: client.id, conversationId: convId, body: ev.text, providerId: ev.dedupeKey, at: ev.receivedAt });
     if (status !== 'ai') {
-      // A person is handling it: make sure there's a to-do for the new text.
-      const hasTask = await db.one(`SELECT 1 FROM tasks WHERE client_id = $1 AND done_at IS NULL AND origin = 'ai'`, [client.id]);
-      if (!hasTask) {
-        await db.query(`INSERT INTO tasks (clinic_id, title, client_id, origin, due_at) VALUES ($1, $2, $3, 'ai', now())`,
-          [clinicId, `Text back ${client.first_name}: new text`, client.id]);
-      }
+      // A person is handling it: make sure their needs-a-reply item is open (one per person).
+      const open = await db.one(`SELECT 1 FROM tasks WHERE client_id = $1 AND kind = 'needs_reply' AND done_at IS NULL`, [client.id]);
+      if (!open) await raiseNeedsReply(db, { clinicId, clientId: client.id, title: `Text back ${client.first_name}: new text`, channel: 'sms' });
       return { r: 'stored' as const };
     }
     return { r: 'turn' as const, convId: convId! };
@@ -388,6 +412,8 @@ export async function staffReply(clinicId: string, userId: string, conversationI
     if (!conv) return { error: 'This conversation is closed.' };
     if (await smsOptedOut(db, conv.client_id)) return { error: 'They’ve opted out of texts.' };
     await audit(db, { clinicId, userId, action: 'textback.staff_reply', entity: 'conversation', entityId: conversationId });
+    // They've had a reply from a person, so it no longer needs one.
+    await closeNeedsReply(db, conv.client_id);
     return { id: await insertOut(db, { clinicId, clientId: conv.client_id, conversationId, body, author: 'staff', userId }) };
   });
   if ('error' in msgId) return { ok: false, error: msgId.error! };

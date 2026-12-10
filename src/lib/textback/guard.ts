@@ -43,6 +43,24 @@ export function classifyInbound(text: string): InboundKind | null {
   return null;
 }
 
+/** Don't send the booking link twice within this many minutes (they're stuck: a person helps). */
+export const BOOKING_LINK_REPEAT_MINUTES = 30;
+
+const BOOK = /\b(book(ing)?( me)?( in)?|make an? (appointment|booking|time)|appointments?|get (me )?in|come in|sign (me )?up|any (spots|times|openings)|availab\w*|free (spots?|times?|slots?)|next (available|opening|spot)|when can i (come|get))\b/i;
+// Changing an existing booking belongs to the team, not the booking link.
+const CHANGE = /\b(cancel\w*|reschedul\w*|change|move|swap|running late|can'?t make)\b/i;
+
+/** Does this text say they want to book a session? (Not change one: that goes to staff.) */
+export function wantsToBook(text: string): boolean {
+  return BOOK.test(text) && !CHANGE.test(text);
+}
+
+/** The reply when someone wants to book: the clinic's own online booking link. */
+export function bookingLinkText(firstName: string, bookingUrl: string): string {
+  const name = firstName.trim() && firstName !== 'New caller' ? ` ${firstName.trim()}` : '';
+  return `Great${name}! You can pick a time and book yourself in here: ${bookingUrl} If anything’s unclear, just reply and we’ll help.`;
+}
+
 /** What we text back when a person needs to take over. */
 export function handoffText(kind: Exclude<InboundKind, 'stop'> | 'other'): string {
   if (kind === 'emergency') return 'If this is an emergency, please call 000 now. Our team has been told and will contact you as soon as they can.';
