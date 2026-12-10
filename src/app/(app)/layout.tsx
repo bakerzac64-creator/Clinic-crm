@@ -7,6 +7,7 @@ import { dateTime } from '@/lib/format';
 import { FeedbackButton } from './FeedbackButton';
 import { AssistantPanel } from './AssistantPanel';
 import { assistantConfigured, NOT_SET_UP } from '@/lib/assistant/run';
+import { storageKey } from '@/lib/assistant/saved-chat';
 
 const NAV: { href: string; label: string; perm?: Permission }[] = [
   { href: '/dashboard', label: 'Dashboard', perm: 'dashboard.view' },
@@ -68,7 +69,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         )}
         {children}
       </main>
-      <AssistantPanel configured={assistantConfigured()} notSetUp={NOT_SET_UP} />
+      <AssistantPanel configured={assistantConfigured()} notSetUp={NOT_SET_UP} storageKey={storageKey(s.clinic.id, s.user.id)} />
     </div>
   );
 }

@@ -1,12 +1,11 @@
 'use client';
 
 import { usePathname } from 'next/navigation';
-import { useEffect, useRef, useState, useTransition } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, useTransition } from 'react';
 import { askAssistantAction } from './assistant-action';
 import { parseAnswer, type Inline } from '@/lib/assistant/markdown';
 import { sectionFromPath, SECTION_LABELS, SUGGESTIONS } from '@/lib/assistant/sections';
-
-type Turn = { role: 'user' | 'assistant'; text: string; error?: boolean };
+import { forgetOthers, parseSaved, serialise, unansweredQuestion, type SavedTurn as Turn } from '@/lib/assistant/saved-chat';
 
 function Inlines({ parts }: { parts: Inline[] }) {
   return (
@@ -34,27 +33,58 @@ function Answer({ text }: { text: string }) {
   );
 }
 
-/** "Ask" button and panel on every clinic screen. Knows which screen it's on. */
-export function AssistantPanel({ configured, notSetUp }: { configured: boolean; notSetUp: string }) {
+/**
+ * "Ask" button and panel on every clinic screen. Knows which screen it's on.
+ * Once opened it stays open, with its conversation, as staff move around the
+ * CRM (saved in this browser tab), until they click Close. Minimise tucks it
+ * away without losing the conversation.
+ */
+export function AssistantPanel({ configured, notSetUp, storageKey }: { configured: boolean; notSetUp: string; storageKey: string }) {
   const page = usePathname();
   const section = sectionFromPath(page);
   const [open, setOpen] = useState(false);
+  const [minimised, setMinimised] = useState(false);
   const [turns, setTurns] = useState<Turn[]>([]);
   const [q, setQ] = useState('');
   const [pending, start] = useTransition();
+  const [loaded, setLoaded] = useState(false);
   const end = useRef<HTMLDivElement>(null);
 
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [turns, pending]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [turns, pending, open, minimised]);
 
-  function ask(question: string) {
+  // Bring back the conversation from the last page, before the first paint.
+  useLayoutEffect(() => {
+    let saved = parseSaved(null);
+    try {
+      forgetOthers(window.sessionStorage, storageKey);
+      saved = parseSaved(window.sessionStorage.getItem(storageKey));
+    } catch { /* storage blocked: the chat just won't carry over */ }
+    setOpen(saved.open);
+    setMinimised(saved.minimised);
+    const waiting = configured ? unansweredQuestion(saved.turns) : null;
+    if (waiting) ask(waiting, saved.turns.slice(0, -1)); // the page changed before the answer came back
+    else setTurns(saved.turns);
+    setLoaded(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [storageKey]);
+
+  useEffect(() => {
+    if (!loaded) return;
+    try {
+      if (!open && turns.length === 0) window.sessionStorage.removeItem(storageKey);
+      else window.sessionStorage.setItem(storageKey, serialise({ open, minimised, turns }));
+    } catch { /* storage full or blocked */ }
+  }, [loaded, open, minimised, turns, storageKey]);
+
+  function ask(question: string, before: Turn[] = turns) {
     const text = question.trim();
     if (!text || pending) return;
-    const history = turns.filter((t) => !t.error).map(({ role, text }) => ({ role, text }));
-    setTurns((t) => [...t, { role: 'user', text }]);
+    const history = before.filter((t) => !t.error).map(({ role, text }) => ({ role, text }));
+    setTurns([...before, { role: 'user', text }]);
     setQ('');
     start(async () => {
       try {
-        const r = await askAssistantAction({ question: text, page, history });
+        const r = await askAssistantAction({ question: text, page: window.location.pathname, history });
         setTurns((t) => [...t, r.ok ? { role: 'assistant', text: r.answer } : { role: 'assistant', text: r.error, error: true }]);
       } catch {
         setTurns((t) => [...t, { role: 'assistant', text: 'Something went wrong. Try again.', error: true }]);
@@ -62,10 +92,23 @@ export function AssistantPanel({ configured, notSetUp }: { configured: boolean; 
     });
   }
 
-  if (!open) {
+  function close() {
+    setOpen(false);
+    setMinimised(false);
+    setTurns([]);
+    setQ('');
+  }
+
+  if (!open || minimised) {
+    const ongoing = open && turns.length > 0;
     return (
-      <button type="button" className="ai-fab" onClick={() => setOpen(true)} aria-label="Ask the assistant">
-        Ask
+      <button
+        type="button"
+        className={`ai-fab${ongoing ? ' ongoing' : ''}`}
+        onClick={() => { setOpen(true); setMinimised(false); }}
+        aria-label={ongoing ? 'Show the assistant chat' : 'Ask the assistant'}
+      >
+        {ongoing ? (pending ? 'Ask · answering…' : 'Ask · chat open') : 'Ask'}
       </button>
     );
   }
@@ -78,8 +121,9 @@ export function AssistantPanel({ configured, notSetUp }: { configured: boolean; 
           <div className="small muted">{SECTION_LABELS[section]}</div>
         </div>
         <div className="row" style={{ gap: 6 }}>
-          {turns.length > 0 && <button type="button" className="link small" onClick={() => setTurns([])}>Clear</button>}
-          <button type="button" className="link small" onClick={() => setOpen(false)} aria-label="Close">Close</button>
+          {turns.length > 0 && !pending && <button type="button" className="link small" onClick={() => setTurns([])}>New chat</button>}
+          <button type="button" className="link small" onClick={() => setMinimised(true)} aria-label="Minimise, keeps the chat">Minimise</button>
+          <button type="button" className="link small" onClick={close} aria-label="Close and end the chat">Close</button>
         </div>
       </header>
       <div className="ai-body">
