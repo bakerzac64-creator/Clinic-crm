@@ -18,6 +18,8 @@ export type AuditAction =
   | 'import.fresha_clients'
   | 'import.fresha_appointments'
   | 'import.chamber_mapping'
+  | 'import.payments'
+  | 'payment.matched'
   | 'inbound_email.processed'
   | 'monthly_summary.saved'
   | 'location.updated'

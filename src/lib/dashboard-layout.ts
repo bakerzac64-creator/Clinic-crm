@@ -28,6 +28,7 @@ export const DASHBOARD_BOXES: BoxDef[] = [
   { id: 'kpi-sessions', title: 'Sessions booked', size: 'quarter', sizes: ['quarter', 'half', 'full'] },
   { id: 'kpi-leads', title: 'New leads', size: 'quarter', sizes: ['quarter', 'half', 'full'] },
   { id: 'kpi-revenue', title: 'Revenue (or won-back clients)', size: 'quarter', sizes: ['quarter', 'half', 'full'] },
+  { id: 'kpi-takings', title: 'Card takings this week', size: 'quarter', sizes: ['quarter', 'half', 'full'] },
   { id: 'trend', title: 'Utilisation, last 9 weeks', size: 'half', sizes: ['half', 'full'] },
   { id: 'conversions', title: 'Conversions and lead sources', size: 'half', sizes: ['half', 'full'] },
   { id: 'clients', title: 'Clients', size: 'half', sizes: ['half', 'full'] },

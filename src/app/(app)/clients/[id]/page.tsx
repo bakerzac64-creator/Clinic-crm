@@ -42,6 +42,13 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
        FROM pack_purchases p JOIN pack_products pp ON pp.id = p.pack_product_id WHERE p.client_id = $1 ORDER BY p.purchased_at DESC`,
       [id],
     );
+    const payments = s.permissions.has('revenue.view') ? await db.query<{ id: string; paid_at: Date; amount_cents: number; card_type: string | null; card_last4: string | null; for_what: string | null }>(
+      `SELECT p.id, p.paid_at, p.amount_cents, p.card_type, p.card_last4, coalesce(pr.name || ' (pack)', sv.name) AS for_what
+       FROM payments p LEFT JOIN bookings b ON b.id = p.booking_id LEFT JOIN services sv ON sv.id = b.service_id
+       LEFT JOIN pack_purchases pp ON pp.id = p.pack_purchase_id LEFT JOIN pack_products pr ON pr.id = pp.pack_product_id
+       WHERE p.client_id = $1 ORDER BY p.paid_at DESC LIMIT 30`,
+      [id],
+    ) : null;
     const leads = await db.query<{ id: string; stage: string; source: string | null; created_at: Date }>(
       `SELECT l.id, ps.name AS stage, l.source, l.created_at FROM leads l JOIN pipeline_stages ps ON ps.id = l.pipeline_stage_id
        WHERE l.client_id = $1 ORDER BY l.created_at DESC`,
@@ -83,10 +90,10 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
        FROM form_submissions WHERE client_id = $1 ORDER BY created_at DESC LIMIT 10`,
       [id],
     );
-    return { client, bookings, packs, leads, consents, partners, messages, enquiries, conversation, texts, sms: sms! };
+    return { client, bookings, packs, payments, leads, consents, partners, messages, enquiries, conversation, texts, sms: sms! };
   });
   if (!data) notFound();
-  const { client: c, bookings, packs, leads, consents, partners, messages, enquiries, conversation: conv, texts, sms } = data;
+  const { client: c, bookings, packs, payments, leads, consents, partners, messages, enquiries, conversation: conv, texts, sms } = data;
   const aiPaused = !!conv?.ai_paused_until && new Date(conv.ai_paused_until) > new Date();
   const convBadge: [string, string] = !conv ? ['', ''] : conv.status === 'closed' ? ['Closed', 'grey'] : conv.status === 'handoff' ? ['Needs a person', 'warn'] : aiPaused ? ['AI paused', 'grey'] : ['AI answering', ''];
   const textMeta = (t: (typeof texts)[number]) => {
@@ -302,6 +309,26 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
               </table>
             )}
           </div>
+
+          {payments && (
+            <div className="card">
+              <h3>Card payments</h3>
+              {payments.length === 0 ? <p className="muted small">None matched yet. Imported payments are matched on the <a href="/payments">Payments</a> page.</p> : (
+                <table>
+                  <tbody>
+                    {payments.map((p) => (
+                      <tr key={p.id}>
+                        <td>{dateOnly(p.paid_at, tz)}</td>
+                        <td className="small">{p.for_what ?? (p.amount_cents < 0 ? 'Refund' : '—')}</td>
+                        <td className="small muted">{[p.card_type, p.card_last4 ? `••${p.card_last4}` : null].filter(Boolean).join(' ')}</td>
+                        <td className="num">{money(p.amount_cents)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          )}
 
           {enquiries.length > 0 && (
             <div className="card">

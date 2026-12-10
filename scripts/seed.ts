@@ -540,6 +540,40 @@ Give us a call and we'll do our best to fit you in.` }]);
   await q(`INSERT INTO tasks (clinic_id, title, origin, kind, channel, due_at, created_at, updated_at) VALUES ($1, 'Missed call from a private number (voicemail: Pat, gift vouchers)', 'ai', 'needs_reply', 'call', $2, $2, $2)`, [hbot, pat]);
 }
 
+// Card payments from the clinic's (pretend) NAB machine for the last three weeks: most matched to their
+// appointment or pack sale, a few waiting on the Payments page (a gift voucher, a product, a tie).
+{
+  const cards = ['Visa', 'Mastercard', 'eftpos', 'Visa', 'Amex'];
+  const since = new Date(now.getTime() - 21 * DAY);
+  const paidBookings = await q<{ id: string; client_id: string; ends_at: Date; price_cents: number }>(
+    `SELECT id, client_id, ends_at, price_cents FROM bookings WHERE clinic_id = $1 AND status = 'completed'
+       AND price_cents IS NOT NULL AND starts_at >= $2 AND ends_at < $3`, [hbot, since, now],
+  );
+  let n = 0;
+  const pay = async (at: Date, cents: number, match: { client: string; booking?: string; pack?: string } | null) => {
+    n++;
+    await q(
+      `INSERT INTO payments (clinic_id, provider, external_id, paid_at, amount_cents, card_type, card_last4, terminal, client_id, booking_id, pack_purchase_id, matched)
+       VALUES ($1, 'nab', $2, $3, $4, $5, $6, 'T0000001', $7, $8, $9, $10)`,
+      [hbot, `DEMO-NAB-${n}`, at, cents, cards[n % cards.length], String(1000 + ((n * 7919) % 9000)),
+       match?.client ?? null, match?.booking ?? null, match?.pack ?? null, match ? 'auto' : null],
+    );
+  };
+  for (const b of paidBookings) {
+    if (chance(0.06)) continue; // paid cash
+    await pay(new Date(b.ends_at.getTime() + (2 + Math.floor(rand() * 10)) * 60000), b.price_cents, { client: b.client_id, booking: b.id });
+  }
+  const packs = await q<{ id: string; client_id: string; purchased_at: Date; price_cents: number }>(
+    `SELECT id, client_id, purchased_at, price_cents FROM pack_purchases WHERE clinic_id = $1 AND purchased_at >= $2 AND purchased_at < $3`, [hbot, since, now],
+  );
+  for (const pk of packs) await pay(new Date(pk.purchased_at.getTime() + 3 * 60000), pk.price_cents, { client: pk.client_id, pack: pk.id });
+  // Waiting for a person: a gift voucher, a product sale, and one with no booking at that time.
+  await pay(new Date(now.getTime() - 2 * DAY - 3 * 3600_000), 15000, null);
+  await pay(new Date(now.getTime() - 4 * DAY - 5 * 3600_000), 3500, null);
+  await pay(new Date(now.getTime() - 1 * DAY - 2 * 3600_000), 10500, null);
+  await q(`INSERT INTO tasks (clinic_id, title, origin, kind, due_at) VALUES ($1, 'Match 3 card payments to clients (Payments page)', 'automation', 'general', now())`, [hbot]);
+}
+
 // Website form snippet for the demo clinic.
 await q(`INSERT INTO web_widgets (clinic_id, type, settings) VALUES ($1, 'form', $2)`, [hbot, {
   heading: 'Book your first session', intro: 'Questions first? Leave your details and we’ll call you back the same day.', show_reviews: true,
