@@ -1,0 +1,11 @@
+Merchant Transaction Report,,,,,,,
+Merchant ID: 000000000 (FAKE),,,,,,,
+,,,,,,,
+Transaction Date,Transaction Time,Terminal ID,Card Type,Card Number,Transaction Type,Amount,Response
+02/12/2026,10:52,T0000001,VISA,456471XXXXXX1234,Purchase,$105.00,Approved
+02/12/2026,11:58,T0000001,MASTERCARD,535310XXXXXX9876,Purchase,$55.00,Approved
+02/12/2026,12:03,T0000001,EFTPOS SAV,XXXXXXXXXXXX4321,Purchase,$105.00,Declined
+02/12/2026,14:15,T0000001,VISA,456471XXXXXX1234,Refund,$105.00,Approved
+02/12/2026,15:01,T0000001,AMEX,377777XXXXX0005,Purchase,"$1,050.00",Approved
+02/12/2026,15:01,T0000001,AMEX,377777XXXXX0005,Pre-Auth,$1.00,Approved
+Total,,,,,,"$1,315.00",

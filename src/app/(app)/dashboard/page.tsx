@@ -10,6 +10,7 @@ import { money, pct } from '@/lib/format';
 import type { MonthlySummaryRow, ThisMonth } from '@/lib/dashboard';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 import { normaliseLayout } from '@/lib/dashboard-layout';
+import { loadTakings } from '@/lib/payments/record';
 import { DashboardBoard } from '@/components/DashboardBoard';
 import { resetDashboardLayoutAction, saveDashboardLayoutAction } from './actions';
 
@@ -109,12 +110,13 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const todayKey = dayKeyOf(new Date(), tz);
   const calDays = calSpan === 'day' ? [dayOf(tz).day] : weekOf(tz).days;
   const canContact = s.permissions.has('clients.contact_details');
-  const [d, appts, fu, savedLayout, cal] = await tenantDb(s, async (db) => [
+  const [d, appts, fu, savedLayout, cal, takings] = await tenantDb(s, async (db) => [
     await loadDashboard(db, tz),
     await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, canContact),
     await loadFollowUp(db, tz, canContact),
     await db.one<{ layout: unknown }>('SELECT layout FROM dashboard_layouts WHERE clinic_id = $1 AND user_id = $2', [s.clinic.id, s.user.id]),
     await loadChambers(db),
+    s.permissions.has('revenue.view') ? await loadTakings(db, tz) : null,
   ] as const);
   const layout = normaliseLayout(savedLayout?.layout ?? null);
   const dayName = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(at);
@@ -227,6 +229,18 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     'kpi-revenue': showRevenue
       ? <Kpi title="Revenue (sessions + packs)" pick={(w) => w.revenueCents} weeks={d.weeks} format={(n) => money(n)} />
       : <Kpi title="Won-back clients" pick={(w) => w.wonBack} weeks={d.weeks} format={int} />,
+    'kpi-takings': takings ? (
+      <div className="card kpi">
+        <div className="label">Card takings this week</div>
+        <div className="value">{takings.lastPaymentAt ? money(takings.weekCents) : '—'}</div>
+        {takings.lastPaymentAt
+          ? <Delta now={takings.weekCents} prev={takings.lastWeekCents} label="vs last week" format={(n) => money(n)} />
+          : <div className="delta">Import your EFTPOS payments on the <a href="/payments">Payments</a> page.</div>}
+        {takings.unmatched > 0 && <div className="delta"><a href="/payments">{takings.unmatched} to match</a></div>}
+      </div>
+    ) : (
+      <div className="card kpi"><div className="label">Card takings</div><div className="delta">Only people who can see revenue see takings.</div></div>
+    ),
     trend: (
         <div className="card">
           <h3>Utilisation, last 9 weeks</h3>

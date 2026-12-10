@@ -1,0 +1,3 @@
+Date,Time,Time Zone,Gross Sales,Total Collected,Transaction ID,Card Brand,PAN Suffix,Device Name,Customer Name
+2026-12-03,09:10:00,Brisbane,$80.00,$80.00,FAKEtxn001,Visa,1111,Front desk,Sam Example
+2026-12-03,09:40:00,Brisbane,$525.00,$525.00,FAKEtxn002,Mastercard,2222,Front desk,
