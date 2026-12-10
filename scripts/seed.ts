@@ -540,6 +540,78 @@ Give us a call and we'll do our best to fit you in.` }]);
   await q(`INSERT INTO tasks (clinic_id, title, origin, kind, channel, due_at, created_at, updated_at) VALUES ($1, 'Missed call from a private number (voicemail: Pat, gift vouchers)', 'ai', 'needs_reply', 'call', $2, $2, $2)`, [hbot, pat]);
 }
 
+// "Bookings won": earlier text-back chats with newcomers. Most booked within a few days (their first
+// booking is the one the seed already made), a few never booked. No rand() here.
+{
+  const firsts = await q<{ client_id: string; first_name: string; booked_at: Date; lead_id: string | null }>(
+    `SELECT DISTINCT ON (c.id) c.id AS client_id, c.first_name, b.created_at AS booked_at,
+            (SELECT l.id FROM leads l WHERE l.client_id = c.id ORDER BY l.created_at LIMIT 1) AS lead_id
+     FROM clients c JOIN bookings b ON b.client_id = c.id AND b.status <> 'cancelled'
+     WHERE c.clinic_id = $1 AND (c.phone_e164 LIKE '+614%' OR c.email IS NOT NULL)
+       AND c.source IN ('Google', 'Instagram or Facebook', 'Phone enquiry', 'Walked or drove past', 'Fresha')
+       AND NOT EXISTS (SELECT 1 FROM conversations cv WHERE cv.client_id = c.id)
+     ORDER BY c.id, b.created_at`, [hbot],
+  );
+  const recentFirsts = firsts
+    .filter((f) => f.booked_at.getTime() > now.getTime() - 80 * DAY && f.booked_at.getTime() < now.getTime() - 2 * 3600_000)
+    .sort((a, b) => b.booked_at.getTime() - a.booked_at.getTime())
+    .filter((_, i) => i % 3 !== 2)
+    .slice(0, 12);
+  const never = await q<{ client_id: string; first_name: string; created_at: Date; lead_id: string }>(
+    `SELECT c.id AS client_id, c.first_name, l.created_at, l.id AS lead_id
+     FROM leads l JOIN clients c ON c.id = l.client_id
+     WHERE l.clinic_id = $1 AND (c.phone_e164 LIKE '+614%' OR c.email IS NOT NULL)
+       AND l.created_at > now() - interval '60 days' AND l.created_at < now() - interval '1 day'
+       AND NOT EXISTS (SELECT 1 FROM bookings b WHERE b.client_id = c.id AND b.status <> 'cancelled')
+       AND NOT EXISTS (SELECT 1 FROM conversations cv WHERE cv.client_id = c.id)
+     ORDER BY l.created_at DESC LIMIT 8`, [hbot],
+  );
+  const hoursBefore = [3, 20, 1.5, 46, 6, 90, 26, 4, 140, 10, 30, 2];
+  const smsWording = 'Text me a reply about this enquiry. Replies may come from Hyperbaric O2 Health (Demo)’s automated assistant, and I can reply STOP at any time.';
+  const link = 'https://example.com/book/hyperbaric-demo';
+  const chat = async (p: { client_id: string; first_name: string; lead_id: string | null }, trigger: 'enquiry' | 'missed_call', at: Date, booked: boolean, n: number) => {
+    // Texting needs a mobile: people without one get a fictional number (another person may share it,
+    // as families do; their different emails keep them apart).
+    const m = FICTION_MOBILES[(n * 7) % FICTION_MOBILES.length];
+    await q(`UPDATE clients SET phone = $2, phone_e164 = $3 WHERE id = $1 AND phone_e164 IS NULL`, [p.client_id, m, normalizeAuPhone(m)]);
+    await q(`UPDATE clients SET created_at = least(created_at, $2) WHERE id = $1`, [p.client_id, new Date(at.getTime() - 60_000)]);
+    if (p.lead_id) await q(`UPDATE leads SET created_at = least(created_at, $2), source = CASE WHEN $3 THEN 'Missed call' ELSE source END WHERE id = $1`,
+      [p.lead_id, at, trigger === 'missed_call']);
+    if (trigger === 'enquiry') {
+      await q(`INSERT INTO consents (clinic_id, client_id, channel, purpose, status, wording_shown, captured_via, captured_at)
+               VALUES ($1, $2, 'sms', 'enquiry_sms', 'granted', $3, 'form', $4)`, [hbot, p.client_id, smsWording, at]);
+    }
+    const conv = await one<{ id: string }>(
+      `INSERT INTO conversations (clinic_id, client_id, lead_id, trigger, status, booking_link_sent_at, created_at, updated_at)
+       VALUES ($1, $2, $3, $4, 'ai', $5, $5, $5) RETURNING id`, [hbot, p.client_id, p.lead_id, trigger, at]);
+    if (trigger === 'missed_call') {
+      await q(`INSERT INTO missed_calls (clinic_id, call_sid, from_e164, client_id, conversation_id, outcome, created_at)
+               SELECT $1, $2, phone_e164, id, $3, 'texted', $4 FROM clients WHERE id = $5`, [hbot, `CAdemoWon${n}`, conv.id, at, p.client_id]);
+    }
+    const lines: [('in' | 'out'), string][] = trigger === 'missed_call'
+      ? [['out', `Hi, sorry we missed your call! It’s the team at Hyperbaric O2 Health (Demo), via our automated assistant. How can we help? You can also book here: ${link} Reply STOP to opt out.`],
+         ['in', n % 2 ? 'Hi, wanting to try a session this week. What times have you got?' : 'Was calling about prices for the chamber'],
+         ['out', n % 2 ? `Hi ${p.first_name}! You can see the free times and book here: ${link}` : `A 30 minute session is $55 and a 50 minute one is $105. Book here: ${link}`],
+         ...(booked ? [['in', 'Booked, thanks'] as ['in', string]] : [])]
+      : [['out', `Hi ${p.first_name}, thanks for your enquiry. It’s the team at Hyperbaric O2 Health (Demo), via our automated assistant. Happy to answer any questions here, or you can book a time: ${link} Reply STOP to opt out.`],
+         ['in', n % 2 ? 'Do you have packs?' : 'How long does the first visit take?'],
+         ['out', n % 2 ? 'Yes: a 10-pack for $800 (valid 12 months), or buy 5 sessions and get the 6th free for $525.' : 'Allow about an hour for your first visit: a short chat with Matt, then your session.'],
+         ...(booked ? [['in', 'Great, just booked online'] as ['in', string]] : [])];
+    for (const [j, [dir, text]] of lines.entries()) {
+      const t = new Date(at.getTime() + (j + 1) * 70_000);
+      await q(`INSERT INTO messages (clinic_id, client_id, channel, direction, body, purpose, status, conversation_id, author, flags, created_at, sent_at)
+               VALUES ($1, $2, 'sms', $3, $4, 'transactional', $5, $6, $7, $8, $9, $9)`,
+        [hbot, p.client_id, dir, text, dir === 'in' ? 'received' : 'sent', conv.id, dir === 'in' ? 'client' : 'ai', dir === 'in' ? [] : ['test_mode'], t]);
+    }
+  };
+  for (const [i, f] of recentFirsts.entries()) {
+    await chat(f, i % 3 === 1 ? 'missed_call' : 'enquiry', new Date(f.booked_at.getTime() - hoursBefore[i] * 3600_000), true, i);
+  }
+  for (const [i, nv] of never.entries()) {
+    await chat(nv, i % 2 ? 'missed_call' : 'enquiry', nv.created_at, false, 20 + i);
+  }
+}
+
 // Card payments from the clinic's (pretend) NAB machine for the last three weeks: most matched to their
 // appointment or pack sale, a few waiting on the Payments page (a gift voucher, a product, a tie).
 {
