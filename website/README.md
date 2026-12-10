@@ -12,3 +12,7 @@ The public marketing site for Tendwise: a plain static site (HTML, one CSS file,
 Privacy policy and terms are drafts and must be reviewed by a lawyer before the first paying clinic. `email.html` describes email use and unsubscribing, which AWS SES production access asks for.
 
 No health outcome claims anywhere on the site (AHPRA).
+
+## Hosting
+
+S3 (private, Sydney) + CloudFront + ACM in the Clinic CRM AWS account. `website/aws-setup.sh` created it (one-off, re-runnable). To publish changes, in AWS CloudShell: clone the repo, then `bash website/deploy.sh`.
