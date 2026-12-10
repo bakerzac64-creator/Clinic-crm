@@ -35,9 +35,11 @@ export async function saveLocationAction(_prev: ActionResult, form: FormData): P
   const address = String(form.get('address') ?? '').trim().slice(0, 200) || null;
   const parking = String(form.get('parking') ?? '').replace(/\s+/g, ' ').trim();
   if (parking.length > PARKING_MAX) return { error: `Please keep parking directions under ${PARKING_MAX} characters (they go in a text message).` };
+  const bookingUrl = String(form.get('booking_app_url') ?? '').trim().slice(0, 300) || null;
+  if (bookingUrl && !/^https:\/\/[^\s]+$/.test(bookingUrl)) return { error: 'The booking system link should start with https://' };
   const { ip } = await requestMeta();
   const done = await tenantDb(s, async (db) => {
-    const row = await db.one<{ id: string }>(`UPDATE locations SET address = $2, parking = $3 WHERE id = $1 RETURNING id`, [id, address, parking || null]);
+    const row = await db.one<{ id: string }>(`UPDATE locations SET address = $2, parking = $3, booking_app_url = $4 WHERE id = $1 RETURNING id`, [id, address, parking || null, bookingUrl]);
     if (row) await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'location.updated', entity: 'location', entityId: id, detail: { parking: !!parking }, ip });
     return !!row;
   });

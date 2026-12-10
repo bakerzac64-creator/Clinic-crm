@@ -26,8 +26,8 @@ export default async function SettingsPage() {
        ORDER BY se.last_seen_at DESC`,
       [userIds, IDLE_TIMEOUT_HOURS],
     );
-    const locations = await db.query<{ id: string; name: string; address: string | null; parking: string | null }>(
-      `SELECT id, name, address, parking FROM locations ORDER BY created_at`,
+    const locations = await db.query<{ id: string; name: string; address: string | null; parking: string | null; booking_app_url: string | null }>(
+      `SELECT id, name, address, parking, booking_app_url FROM locations ORDER BY created_at`,
     );
     return { staff, sessions, locations };
   });
@@ -60,7 +60,7 @@ export default async function SettingsPage() {
 
         {s.permissions.has('settings.manage') && locations.map((l) => (
           <div className="card" key={l.id} id="parking">
-            <h3>{locations.length > 1 ? l.name : 'Address and parking'}</h3>
+            <h3>{locations.length > 1 ? l.name : 'Address, parking and booking link'}</h3>
             <ActionForm action={saveLocationAction} submitLabel="Save" pendingLabel="Saving…">
               <input type="hidden" name="id" value={l.id} />
               <div className="field"><label>Address</label><input name="address" defaultValue={l.address ?? ''} maxLength={200} /></div>
@@ -69,6 +69,11 @@ export default async function SettingsPage() {
                 <textarea name="parking" defaultValue={l.parking ?? ''} maxLength={200} rows={3}
                           placeholder="e.g. Two free customer bays behind the building, entry from the side lane. Street parking is 2-hour metered." />
                 <div className="small muted">Added to booking confirmations and reminders, and shown on the “what to expect” page. Up to 200 characters.</div>
+              </div>
+              <div className="field">
+                <label>Booking system link</label>
+                <input name="booking_app_url" type="url" defaultValue={l.booking_app_url ?? ''} maxLength={300} placeholder="https://partners.fresha.com/calendar" />
+                <div className="small muted">The Book button opens this after you pick the caller and a free chamber, so you make the booking in your own booking system.</div>
               </div>
             </ActionForm>
           </div>
