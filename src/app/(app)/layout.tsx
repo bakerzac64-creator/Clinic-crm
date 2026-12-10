@@ -35,6 +35,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           {s.clinic.name}
           <small>Clinic CRM</small>
         </div>
+        {s.permissions.has('clients.read') && (
+          // Opens in its own tab so whatever you were in the middle of stays put when the phone rings.
+          <a className="btn book-btn" href="/book" target="_blank" title="Book a caller in (opens a new tab)">+ Book a client</a>
+        )}
         <nav className="nav">
           {NAV.filter((n) => !n.perm || s.permissions.has(n.perm)).map((n) => (
             <a key={n.href} href={n.href}>{n.label}</a>

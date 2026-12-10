@@ -118,7 +118,7 @@ await q(`INSERT INTO clinic_profiles (clinic_id, tone_notes, services_summary) V
 
 const OPEN_HOURS = { mon: [['08:00', '18:00']], tue: [['08:00', '18:00']], wed: [['08:00', '18:00']], thu: [['08:00', '18:00']], fri: [['08:00', '18:00']], sat: [['08:00', '13:00']] };
 const loc = (await one<{ id: string }>(
-  `INSERT INTO locations (clinic_id, name, address, open_hours, parking) VALUES ($1, 'Bowen Hills', 'Bowen Hills QLD 4006', $2, $3) RETURNING id`,
+  `INSERT INTO locations (clinic_id, name, address, open_hours, parking, booking_app_url) VALUES ($1, 'Bowen Hills', 'Bowen Hills QLD 4006', $2, $3, 'https://partners.fresha.com/calendar') RETURNING id`,
   [hbot, OPEN_HOURS, 'Two free customer bays behind the building, entry from the side lane. Street parking nearby is 2-hour metered.'],
 )).id;
 const chambers: string[] = [];

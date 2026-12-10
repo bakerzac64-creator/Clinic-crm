@@ -60,8 +60,14 @@ The CRM sits beside the clinic's booking system (Fresha for now). Bookings and p
 
 ## Calendar
 - Shows booked and completed appointments (cancelled and no-shows are hidden). Toggles at the top switch Day/Week and List/Grid. Arrows move between days or weeks; "Today" jumps back.
-- The grid shows each chamber or room as a column with a red line for the current time.
+- Each chamber, room and practitioner has its own colour. On a single day the grid has one column per chamber, with free gaps marked "Free" in green and closed hours shaded; the week grid shows each day's free chamber time. A red line marks the current time.
+- "Free slots" (next to List and Grid) lists each chamber's free gaps day by day, at least as long as the shortest session, for ringing clients to fill them.
 - Appointments come from Fresha via the CSV import and the booking notification emails; edit the booking itself in Fresha.
+
+## Book a client (the "+ Book a client" button, top of the menu on every screen)
+- Opens in a new tab so whatever you were doing stays put. 1) Find the caller by name (or mobile or email if your role can see them), or add a new caller. 2) Pick a free chamber gap over the next 7 days ("Later" for the week after). 3) "Open Fresha" opens the clinic's booking system to make the booking there; "Copy details" copies name, contact and slot.
+- The booking is made in the booking system, never in the CRM, so there is one diary and online bookings can't double up. It shows on the calendar once the booking email or the next import arrives. "Booked it: remind me to check it came through" adds a task due at the booking time.
+- The booking system link is set per location in Settings.
 
 ## Clients
 - Search by name (or mobile and email if your role can see them); filter by stage (lead, first booking, active, lapsed after 45 days, lost after 180 days).

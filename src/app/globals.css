@@ -300,3 +300,21 @@ details.faq > summary { cursor: pointer; }
 .cg-freenote.none { color: var(--muted); font-weight: 400; }
 a.free-chip { color: var(--ink); }
 a.free-chip:hover { text-decoration: none; filter: brightness(.96); }
+
+/* Quick book */
+.book-btn { text-align: center; font-weight: 600; }
+.book-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.4fr); gap: 16px; align-items: start; margin-bottom: 16px; }
+@media (max-width: 900px) { .book-grid { grid-template-columns: 1fr; } }
+.book-caller { display: grid; gap: 6px; }
+.book-matches { display: grid; margin-top: 10px; }
+.book-match { display: grid; padding: 8px 6px; border-top: 1px solid var(--line); color: var(--ink); border-radius: 6px; }
+.book-match:hover { background: var(--accent-soft); text-decoration: none; }
+.book-new { margin-top: 12px; }
+.book-new summary { cursor: pointer; color: var(--accent); margin-bottom: 8px; }
+.book-day { margin-top: 10px; }
+.book-dayhead { padding: 4px 0; }
+.free-chip.picked { background: var(--accent); color: var(--accent-ink); border-style: solid; }
+.free-chip.picked .muted { color: var(--accent-ink); }
+.book-go.ready { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.book-side { display: grid; gap: 16px; position: sticky; top: 12px; }
+@media (max-width: 900px) { .book-side { position: static; } }
