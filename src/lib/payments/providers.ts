@@ -25,12 +25,12 @@ export const PROVIDER_INFO: Record<PaymentProvider, ProviderInfo> = {
   nab: {
     label: 'NAB',
     exportHelp: 'NAB Connect → Reports → Merchant servicing → transaction report → Export CSV (or NAB Hive → Payments → Transactions → Download CSV).',
-    live: 'Live only for charges started in Tendwise, through Linkly Cloud. Needs NAB’s integrated terminal and a Linkly Cloud login from NAB.',
+    live: 'Automatic every morning with NAB Connect’s daily transaction file (set up below). Live at the counter later, through Linkly Cloud.',
   },
   westpac: {
     label: 'Westpac',
     exportHelp: 'Westpac Online Banking → Merchant services → Transactions → Export filtered transactions (CSV). Ready the next business day.',
-    live: 'Live only for charges started in Tendwise, through Linkly Cloud.',
+    live: 'Checking whether Westpac can send a daily file like NAB. Upload a CSV until then.',
   },
   cba: {
     label: 'CommBank',
@@ -50,7 +50,7 @@ export const PROVIDER_INFO: Record<PaymentProvider, ProviderInfo> = {
   square: {
     label: 'Square',
     exportHelp: 'Square Dashboard → Payments → Transactions → Export → Transactions CSV.',
-    live: 'Planned next: connect Square once and every payment shows up within seconds.',
+    live: 'Connect once and every payment shows up within seconds.',
   },
   stripe: {
     label: 'Stripe',
