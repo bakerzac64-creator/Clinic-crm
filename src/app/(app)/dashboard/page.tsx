@@ -1,8 +1,8 @@
 import { Fragment } from 'react';
-import { CalGrid, CalList, CalToggles, groupByDay, parseSpan, parseView } from '@/components/CalendarViews';
+import { CalFree, CalGrid, CalList, CalToggles, groupByDay, parseSpan, parseView } from '@/components/CalendarViews';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dayKeyOf, dayOf, weekOf } from '@/lib/calendar';
-import { loadAppointments } from '@/lib/calendar-data';
+import { loadAppointments, loadChambers } from '@/lib/calendar-data';
 import { loadFollowUp } from '@/lib/followup';
 import { dateOnly, fullName } from '@/lib/format';
 import { loadDashboard, UTILISATION_GATE, type WeekMetrics } from '@/lib/dashboard';
@@ -109,11 +109,12 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const todayKey = dayKeyOf(new Date(), tz);
   const calDays = calSpan === 'day' ? [dayOf(tz).day] : weekOf(tz).days;
   const canContact = s.permissions.has('clients.contact_details');
-  const [d, appts, fu, savedLayout] = await tenantDb(s, async (db) => [
+  const [d, appts, fu, savedLayout, cal] = await tenantDb(s, async (db) => [
     await loadDashboard(db, tz),
     await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, canContact),
     await loadFollowUp(db, tz, canContact),
     await db.one<{ layout: unknown }>('SELECT layout FROM dashboard_layouts WHERE clinic_id = $1 AND user_id = $2', [s.clinic.id, s.user.id]),
+    await loadChambers(db),
   ] as const);
   const layout = normaliseLayout(savedLayout?.layout ?? null);
   const dayName = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(at);
@@ -199,8 +200,10 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <CalToggles view={calView} span={calSpan} href={(v, sp) => `/dashboard?cal=${v}&span=${sp}`} />
         </div>
         {calView === 'grid'
-          ? <CalGrid days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} hourPx={40} />
-          : <CalList days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} single={calSpan === 'day'} />}
+          ? <CalGrid days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} hourPx={40} chambers={cal.chambers} minLen={cal.minLen} />
+          : calView === 'free'
+            ? <CalFree days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} chambers={cal.chambers} minLen={cal.minLen} />
+            : <CalList days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} single={calSpan === 'day'} chambers={cal.chambers} />}
       </div>
     ),
     monthly: <Monthly m={d.monthly.latest} thisMonth={d.monthly.thisMonth} showRevenue={showRevenue} />,
