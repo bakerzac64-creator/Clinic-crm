@@ -9,13 +9,14 @@
  */
 import type { Db } from './db';
 
-export type TaskChannel = 'sms' | 'call' | 'phone_ai' | 'web';
+export type TaskChannel = 'sms' | 'call' | 'phone_ai' | 'web' | 'fresha';
 
 export const CHANNEL_LABELS: Record<TaskChannel, string> = {
   sms: 'Text',
   call: 'Missed call',
   phone_ai: 'Phone assistant',
   web: 'Website',
+  fresha: 'Fresha message',
 };
 
 /** Adds (or refreshes) the person's needs-a-reply to-do. Returns its id. */

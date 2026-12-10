@@ -1,0 +1,33 @@
+Subject: New appointment
+
+Sent from my iPhone
+
+Begin forwarded message:
+
+From: Demo Recovery Centre <mail@updates.fresha.com>
+Subject: New appointment
+Date: 10 December 2026 at 9:22:04 am AEST
+To: owner@demo-clinic.example.com
+
+
+Appointment confirmed
+
+Hi Alex Owner,
+
+The following appointment has been booked online
+
+Hyperbaric Session Chamber 1 with Chamber 1 Seated Hyperbarics Seated
+Thursday, 10 Dec 2026, 11:00am
+
+At this location:
+
+Demo Recovery Centre - Demo Hyperbaric Clinic
+1 Sample Road, 1, Testville, Queensland
+
+Customer details:
+
+Robin Fixture
+robin.fixture@example.com
++61 491 570 156
+
+Powered by Fresha
