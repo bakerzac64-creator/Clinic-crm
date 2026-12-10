@@ -24,6 +24,7 @@ export const DASHBOARD_BOXES: BoxDef[] = [
   { id: 'follow-up', title: 'Follow up', size: 'full', sizes: ['full'] },
   { id: 'today', title: 'Today / this week', size: 'full', sizes: ['full', 'half'] },
   { id: 'monthly', title: 'Month on month', size: 'full', sizes: ['full', 'half'] },
+  { id: 'bookings-won', title: 'Bookings won by AI text-back', size: 'full', sizes: ['full', 'half'] },
   { id: 'kpi-utilisation', title: 'Utilisation this week', size: 'quarter', sizes: ['quarter', 'half', 'full'] },
   { id: 'kpi-sessions', title: 'Sessions booked', size: 'quarter', sizes: ['quarter', 'half', 'full'] },
   { id: 'kpi-leads', title: 'New leads', size: 'quarter', sizes: ['quarter', 'half', 'full'] },

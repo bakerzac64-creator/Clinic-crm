@@ -12,6 +12,8 @@ import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 import { normaliseLayout } from '@/lib/dashboard-layout';
 import { loadTakings } from '@/lib/payments/record';
 import { DashboardBoard } from '@/components/DashboardBoard';
+import { BookingsWonCard } from './BookingsWonCard';
+import { loadBookingsWon, summarise } from '@/lib/bookings-won';
 import { resetDashboardLayoutAction, saveDashboardLayoutAction } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -110,13 +112,16 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
   const todayKey = dayKeyOf(new Date(), tz);
   const calDays = calSpan === 'day' ? [dayOf(tz).day] : weekOf(tz).days;
   const canContact = s.permissions.has('clients.contact_details');
-  const [d, appts, fu, savedLayout, cal, takings] = await tenantDb(s, async (db) => [
+  const wonSince = new Date(Date.now() - 30 * 86_400_000);
+  const [d, appts, fu, savedLayout, cal, takings, won, textback] = await tenantDb(s, async (db) => [
     await loadDashboard(db, tz),
     await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, canContact),
     await loadFollowUp(db, tz, canContact),
     await db.one<{ layout: unknown }>('SELECT layout FROM dashboard_layouts WHERE clinic_id = $1 AND user_id = $2', [s.clinic.id, s.user.id]),
     await loadChambers(db),
     s.permissions.has('revenue.view') ? await loadTakings(db, tz) : null,
+    await loadBookingsWon(db, wonSince),
+    await db.one<{ on: boolean }>('SELECT (enabled OR missed_calls_enabled) AS on FROM textback_settings'),
   ] as const);
   const layout = normaliseLayout(savedLayout?.layout ?? null);
   const dayName = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(at);
@@ -207,6 +212,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             ? <CalFree days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} chambers={cal.chambers} minLen={cal.minLen} />
             : <CalList days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} single={calSpan === 'day'} chambers={cal.chambers} />}
       </div>
+    ),
+    'bookings-won': (
+      <BookingsWonCard summary={summarise(won.chats, won.wins)} latest={won.wins.slice(0, 4)} tz={tz} showRevenue={showRevenue} switchedOn={!!textback?.on} />
     ),
     monthly: <Monthly m={d.monthly.latest} thisMonth={d.monthly.thisMonth} showRevenue={showRevenue} />,
     'kpi-utilisation': (

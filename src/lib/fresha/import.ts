@@ -182,6 +182,8 @@ interface BookingInput {
   status: 'booked' | 'cancelled' | 'no_show' | 'completed';
   cancelReason?: string | null;
   priceCents: number | null;
+  /** When it was booked in Fresha (the CSV's created date). Unknown = when we first saw it. */
+  createdAt?: Date | null;
 }
 
 /** Inserts or updates a booking keyed by its Fresha ref. Returns the id and whether it was new. */
@@ -204,8 +206,8 @@ export async function upsertBooking(db: Db, clinicId: string, b: BookingInput): 
 
   const r = await db.one<{ id: string; created: boolean }>(
     `INSERT INTO bookings (clinic_id, client_id, service_id, resource_id, starts_at, ends_at, status, price_cents,
-                           cancel_reason, source_system, external_id, external_resource_name)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+                           cancel_reason, source_system, external_id, external_resource_name, created_at)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, coalesce($13, now()))
      ON CONFLICT (clinic_id, source_system, external_id) WHERE external_id IS NOT NULL DO UPDATE SET
        client_id = EXCLUDED.client_id,
        service_id = coalesce(EXCLUDED.service_id, bookings.service_id),
@@ -213,9 +215,11 @@ export async function upsertBooking(db: Db, clinicId: string, b: BookingInput): 
        external_resource_name = coalesce(EXCLUDED.external_resource_name, bookings.external_resource_name),
        starts_at = EXCLUDED.starts_at, ends_at = EXCLUDED.ends_at, status = EXCLUDED.status,
        price_cents = coalesce(EXCLUDED.price_cents, bookings.price_cents),
-       cancel_reason = coalesce(EXCLUDED.cancel_reason, bookings.cancel_reason)
+       cancel_reason = coalesce(EXCLUDED.cancel_reason, bookings.cancel_reason),
+       -- created_at = when it was booked (used for "bookings won"): Fresha's date wins when it is earlier.
+       created_at = least(bookings.created_at, EXCLUDED.created_at)
      RETURNING id, (xmax = 0) AS created`,
-    [clinicId, b.clientId, svc?.id ?? null, resourceId, b.startsAt, endsAt, b.status, b.priceCents, b.cancelReason ?? null, SOURCE, externalId, resourceKey],
+    [clinicId, b.clientId, svc?.id ?? null, resourceId, b.startsAt, endsAt, b.status, b.priceCents, b.cancelReason ?? null, SOURCE, externalId, resourceKey, b.createdAt ?? null],
   );
   return r!;
 }
@@ -256,7 +260,7 @@ export async function importFreshaAppointments(db: Db, clinicId: string, rows: A
     }
     const res = await upsertBooking(db, clinicId, {
       ref: r.ref, clientId, service: r.service, resource: r.resourceColumn, teamMember: r.teamMember, startsAt: r.startsAt,
-      durationMin: r.durationMin, status: r.status, cancelReason: r.cancelReason, priceCents: r.priceCents,
+      durationMin: r.durationMin, status: r.status, cancelReason: r.cancelReason, priceCents: r.priceCents, createdAt: r.createdAt,
     });
     if (res.created) stats.created++;
     else stats.updated++;
