@@ -7,6 +7,8 @@ import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { randomToken, sha256 } from '@/lib/crypto';
 import type { Db } from '@/lib/db';
 import { normalizeEmail } from '@/lib/phone';
+import { clinicEmailIdentity } from '@/lib/email/send';
+import { sendStaffEmail } from '@/lib/email/system';
 import {
   OVERRIDABLE, ROLES, ROLE_LABELS, overridesFor, wouldLeaveNoOwner, type Permission, type Role,
 } from '@/lib/permissions';
@@ -57,8 +59,19 @@ export async function inviteStaffAction(_prev: ActionResult, form: FormData): Pr
   if (res === 'member') return { error: 'That person already has a login for this clinic.' };
   revalidatePath('/settings/staff');
   const link = `${process.env.APP_BASE_URL ?? ''}/invite/${token}`;
+  const mailed = await tenantDb(s, async (db) => {
+    const who = await clinicEmailIdentity(db);
+    return sendStaffEmail(db, {
+      clinicId: s.clinic.id, to: email, fromName: who.clinicName, replyTo: s.user.email, kind: 'invite',
+      subject: `${s.user.name} invited you to ${who.clinicName}’s CRM`,
+      body: `Hi,\n\n${s.user.name} has invited you to join ${who.clinicName} on Tendwise as ${ROLE_LABELS[role]}.\n\nSet up your login here (the link works once and expires in ${INVITE_DAYS} days):\n${link}\n\nIf you weren’t expecting this, you can ignore this email.`,
+    });
+  }).catch(() => ({ ok: false as const, error: 'error' }));
+  const sentForReal = mailed.ok && !mailed.test;
   return {
-    ok: `Invite created for ${email} as ${ROLE_LABELS[role]}. Send them this link (it works once and expires in ${INVITE_DAYS} days):\n${link}`,
+    ok: sentForReal
+      ? `Invite emailed to ${email} as ${ROLE_LABELS[role]}. You can also send them this link yourself (it works once and expires in ${INVITE_DAYS} days):\n${link}`
+      : `Invite created for ${email} as ${ROLE_LABELS[role]}. Send them this link (it works once and expires in ${INVITE_DAYS} days):\n${link}`,
   };
 }
 

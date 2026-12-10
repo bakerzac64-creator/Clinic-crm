@@ -1,6 +1,7 @@
 /**
  * Automation engine: finds what each switched-on recipe should send, applies
- * the rules, and drafts the messages. Nothing leaves the CRM from here.
+ * the rules, and drafts the messages. Nothing leaves the CRM from here:
+ * messaging/dispatch.ts sends approved ones when they're due.
  *
  * - One AutomationRun per client per trigger event (unique trigger_key), so a
  *   second pass never drafts the same message twice.
@@ -179,8 +180,10 @@ export async function runAutomations(db: Db, clinicId: string, now = new Date())
         );
         if (!run) continue; // already handled on an earlier pass
 
-        const client = await db.one<{ first_name: string; phone_e164: string | null; email: string | null }>(
-          `SELECT first_name, phone_e164, email FROM clients WHERE id = $1 AND deleted_at IS NULL`,
+        const client = await db.one<{ first_name: string; phone_e164: string | null; email: string | null; email_unusable: boolean }>(
+          `SELECT first_name, phone_e164, email,
+                  (email_invalid_at IS NOT NULL OR EXISTS (SELECT 1 FROM email_suppressions s WHERE s.email = lower(clients.email) AND s.cleared_at IS NULL)) AS email_unusable
+           FROM clients WHERE id = $1 AND deleted_at IS NULL`,
           [c.client_id],
         );
         const lastMarketing = await db.one<{ at: Date | null }>(
@@ -196,6 +199,7 @@ export async function runAutomations(db: Db, clinicId: string, now = new Date())
               marketingConsent: await consent(db, c.client_id, channel, 'marketing'),
               transactionalConsent: await consent(db, c.client_id, channel, 'transactional'),
               lastMarketingAt: lastMarketing?.at ? new Date(lastMarketing.at) : null, now,
+              emailUnusable: client.email_unusable,
             })
           : ({ ok: false, reason: 'opted_out' } as const);
         if (!check.ok) {
@@ -263,7 +267,7 @@ export async function runAutomations(db: Db, clinicId: string, now = new Date())
  * Right before a draft is approved: is it still needed? (booking still on,
  * pack still not bought, not rebooked, lead not booked.)
  */
-export async function stillNeeded(db: Db, messageId: string): Promise<boolean> {
+export async function stillNeeded(db: Db, messageId: string, now = new Date()): Promise<boolean> {
   const m = await db.one<{ recipe_key: RecipeKey; booking_id: string | null; client_id: string; run_created: Date }>(
     `SELECT a.recipe_key, r.booking_id, m.client_id, r.created_at AS run_created
      FROM messages m JOIN automation_runs r ON r.id = m.automation_run_id JOIN automations a ON a.id = r.automation_id
@@ -274,7 +278,7 @@ export async function stillNeeded(db: Db, messageId: string): Promise<boolean> {
   switch (m.recipe_key) {
     case 'booking_confirmation':
     case 'reminder':
-      return !!(await db.one(`SELECT 1 FROM bookings WHERE id = $1 AND status = 'booked'`, [m.booking_id]));
+      return !!(await db.one(`SELECT 1 FROM bookings WHERE id = $1 AND status = 'booked' AND starts_at > $2`, [m.booking_id, now]));
     case 'first_visit_to_pack':
       return !(await db.one(`SELECT 1 FROM pack_purchases WHERE client_id = $1`, [m.client_id]));
     case 'new_enquiry_reply':

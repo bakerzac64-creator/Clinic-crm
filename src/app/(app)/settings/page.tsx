@@ -3,6 +3,8 @@ import { dateTime } from '@/lib/format';
 import { ROLE_LABELS, type Role } from '@/lib/permissions';
 import { ActionForm } from '@/components/ActionForm';
 import { revokeSessionAction, saveLocationAction } from './actions';
+import { clearSuppressionAction, saveEmailSettingsAction, sendTestEmailAction } from './email-actions';
+import { emailConfig } from '@/lib/email/sender';
 
 export const dynamic = 'force-dynamic';
 
@@ -11,7 +13,8 @@ export default async function SettingsPage() {
   const isOwner = s.permissions.has('staff.manage');
   const tz = s.clinic.timezone;
 
-  const { staff, sessions, locations } = await tenantDb(s, async (db) => {
+  const mail = emailConfig();
+  const { staff, sessions, locations, email, suppressions } = await tenantDb(s, async (db) => {
     const staff = await db.query<{ user_id: string; name: string; email: string; role: Role; mfa_enabled: boolean; status: string }>(
       `SELECT u.id AS user_id, u.name, u.email, m.role, u.mfa_enabled, m.status
        FROM memberships m JOIN users u ON u.id = m.user_id WHERE m.clinic_id = $1 ORDER BY m.role, u.name`,
@@ -29,7 +32,15 @@ export default async function SettingsPage() {
     const locations = await db.query<{ id: string; name: string; address: string | null; parking: string | null; booking_app_url: string | null }>(
       `SELECT id, name, address, parking, booking_app_url FROM locations ORDER BY created_at`,
     );
-    return { staff, sessions, locations };
+    const email = await db.one<{ from_name: string | null; reply_to: string | null; contact_line: string | null }>(
+      `SELECT from_name, reply_to, contact_line FROM email_settings`,
+    );
+    const suppressions = s.permissions.has('settings.manage')
+      ? await db.query<{ id: string; email: string; reason: string; created_at: Date }>(
+          `SELECT id, email, reason, created_at FROM email_suppressions WHERE cleared_at IS NULL ORDER BY created_at DESC LIMIT 50`,
+        )
+      : [];
+    return { staff, sessions, locations, email, suppressions };
   });
 
   return (
@@ -78,6 +89,54 @@ export default async function SettingsPage() {
             </ActionForm>
           </div>
         ))}
+
+        {s.permissions.has('settings.manage') && (
+          <div className="card" id="email">
+            <h3>Emails to clients</h3>
+            <p className="small">
+              {mail.live ? <span className="badge">Live</span> : <span className="badge warn">Test mode</span>}{' '}
+              Emails come from <strong>{email?.from_name || s.clinic.name}</strong> &lt;{mail.fromAddress}&gt;
+              {email?.reply_to ? <> and replies go to <strong>{email.reply_to}</strong>.</> : <>. Add a reply-to address so replies reach you.</>}
+            </p>
+            {!mail.live && <p className="small muted">Nothing leaves the CRM until the Amazon SES key is added. Emails are still recorded on the Messages page, marked as test.</p>}
+            <ActionForm action={saveEmailSettingsAction} submitLabel="Save" pendingLabel="Saving…">
+              <div className="field"><label>Name clients see</label><input name="from_name" defaultValue={email?.from_name ?? ''} maxLength={80} placeholder={s.clinic.name} /></div>
+              <div className="field">
+                <label>Replies go to</label>
+                <input name="reply_to" type="email" defaultValue={email?.reply_to ?? ''} maxLength={200} placeholder="you@yourclinic.com.au" />
+              </div>
+              <div className="field">
+                <label>Contact line at the bottom of every email</label>
+                <input name="contact_line" defaultValue={email?.contact_line ?? ''} maxLength={200} placeholder="(07) 3000 0000 · 12 Example St, Bowen Hills" />
+                <div className="small muted">The law says every email must show who sent it and how to reach you. Leave empty to use your address.</div>
+              </div>
+            </ActionForm>
+            <div style={{ marginTop: 10 }}>
+              <ActionForm action={sendTestEmailAction} submitLabel="Send me a test email" pendingLabel="Sending…"><span /></ActionForm>
+            </div>
+            {suppressions.length > 0 && (
+              <>
+                <h4 style={{ marginTop: 16 }}>Not emailing these addresses</h4>
+                <p className="small muted">Emails to them bounced, or the person marked one as spam. Allow again only once the address is fixed or they ask.</p>
+                <table>
+                  <tbody>
+                    {suppressions.map((x) => (
+                      <tr key={x.id}>
+                        <td>{x.email}<div className="small muted">{x.reason === 'bounce' ? 'Bounced' : 'Marked as spam'} · {dateTime(x.created_at, tz)}</div></td>
+                        <td>
+                          <form action={clearSuppressionAction}>
+                            <input type="hidden" name="id" value={x.id} />
+                            <button className="small secondary" type="submit">Allow again</button>
+                          </form>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </>
+            )}
+          </div>
+        )}
 
         <div className="card table-wrap">
           <h3>Staff</h3>

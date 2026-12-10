@@ -69,7 +69,13 @@ export type AuditAction =
   | 'textback.booking_link'
   | 'phone_ai.booking_link'
   | 'phone_ai.needs_reply'
-  | 'task.done';
+  | 'task.done'
+  | 'email.opted_out'
+  | 'email.opted_in'
+  | 'email.bounced'
+  | 'email.complaint'
+  | 'email.settings_changed'
+  | 'email.suppression_cleared';
 
 /**
  * Append-only audit trail. Pass clinicId = null for platform-level events
