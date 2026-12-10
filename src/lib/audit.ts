@@ -20,6 +20,8 @@ export type AuditAction =
   | 'import.chamber_mapping'
   | 'import.payments'
   | 'payment.matched'
+  | 'payment_link.connected'
+  | 'payment_link.disconnected'
   | 'inbound_email.processed'
   | 'monthly_summary.saved'
   | 'location.updated'
