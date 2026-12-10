@@ -294,3 +294,16 @@ d('email sending (database)', () => {
     });
   });
 });
+
+describe('demo recipient limit', () => {
+  it('only really emails allowed domains when EMAIL_ONLY_TO_DOMAINS is set', async () => {
+    const { allowedDomains, recipientAllowed } = await import('@/lib/email/sender');
+    const d = allowedDomains({ EMAIL_ONLY_TO_DOMAINS: ' @Tendwise.com.au, example.org ' });
+    expect(d).toEqual(['tendwise.com.au', 'example.org']);
+    expect(recipientAllowed('zb@tendwise.com.au', d)).toBe(true);
+    expect(recipientAllowed('a@mail.example.org', d)).toBe(true);
+    expect(recipientAllowed('sam1@example.com', d)).toBe(false);
+    expect(recipientAllowed('x@eviltendwise.com.au', d)).toBe(false);
+    expect(recipientAllowed('anyone@x.com', allowedDomains({}))).toBe(true);
+  });
+});

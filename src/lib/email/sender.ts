@@ -97,7 +97,32 @@ export function testEmailSender(env: Env = process.env, log: (line: string) => v
   };
 }
 
-/** SES when configured, otherwise test mode. */
+/** EMAIL_ONLY_TO_DOMAINS=tendwise.com.au,example.org → only these domains really get email (demo, staging). */
+export function allowedDomains(env: Env = process.env): string[] | null {
+  const list = (env.EMAIL_ONLY_TO_DOMAINS ?? '').split(',').map((d) => d.trim().toLowerCase().replace(/^@/, '')).filter(Boolean);
+  return list.length ? list : null;
+}
+
+export function recipientAllowed(to: string, domains: string[] | null): boolean {
+  if (!domains) return true;
+  const d = to.trim().toLowerCase().split('@')[1] ?? '';
+  return domains.some((x) => d === x || d.endsWith(`.${x}`));
+}
+
+/**
+ * SES when configured, otherwise test mode. With EMAIL_ONLY_TO_DOMAINS set, email
+ * to any other domain stays in test mode, so a demo full of made-up addresses
+ * can never send to them (or bounce and hurt the sending reputation).
+ */
 export function emailSender(env: Env = process.env): EmailSender {
-  return emailConfig(env).live ? sesSender(env) : testEmailSender(env);
+  if (!emailConfig(env).live) return testEmailSender(env);
+  const live = sesSender(env);
+  const domains = allowedDomains(env);
+  if (!domains) return live;
+  const test = testEmailSender(env);
+  return {
+    test: false,
+    fromAddress: live.fromAddress,
+    send: (m) => (recipientAllowed(m.to, domains) ? live.send(m) : test.send(m)),
+  };
 }

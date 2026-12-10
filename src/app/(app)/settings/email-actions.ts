@@ -6,7 +6,7 @@ import { audit } from '@/lib/audit';
 import { requestMeta, requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { clinicEmailIdentity } from '@/lib/email/send';
 import { isPlainAddress } from '@/lib/email/mime';
-import { emailConfig } from '@/lib/email/sender';
+import { allowedDomains, emailConfig, recipientAllowed } from '@/lib/email/sender';
 import { sendStaffEmail } from '@/lib/email/system';
 
 /** From-name, Reply-To and the contact line every email ends with. */
@@ -31,20 +31,24 @@ export async function saveEmailSettingsAction(_prev: ActionResult, form: FormDat
 }
 
 /** Sends a short test email to the signed-in person. */
-export async function sendTestEmailAction(_prev: ActionResult, _form: FormData): Promise<ActionResult> {
+export async function sendTestEmailAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const s = await requireClinicUser('settings.manage');
   const cfg = emailConfig();
+  const to = String(form.get('to') ?? '').trim().toLowerCase() || s.user.email;
+  if (!isPlainAddress(to)) return { error: 'That email address doesn’t look right.' };
+  const domains = allowedDomains();
   const res = await tenantDb(s, async (db) => {
     const who = await clinicEmailIdentity(db);
     return sendStaffEmail(db, {
-      clinicId: s.clinic.id, to: s.user.email, fromName: who.fromName, replyTo: who.replyTo, kind: 'test',
+      clinicId: s.clinic.id, to, fromName: who.fromName, replyTo: who.replyTo, kind: 'test',
       subject: `Test email from ${who.clinicName}`,
       body: `Hi ${s.user.name.split(' ')[0]},\n\nThis is a test from your CRM. Client emails will come from “${who.fromName}”${who.replyTo ? ` and replies will go to ${who.replyTo}` : ''}.\n\n${who.clinicName}${who.contactLine ? ` · ${who.contactLine}` : ''}`,
     });
   });
   if (!res.ok) return { error: res.error };
   if (!cfg.live) return { warning: 'Email is in test mode, so nothing was actually sent. It goes live once the Amazon SES key is added.' };
-  return { ok: `Sent to ${s.user.email}. It can take a minute to arrive.` };
+  if (!recipientAllowed(to, domains)) return { warning: `This server only really emails ${domains!.join(', ')} addresses, so nothing was sent to ${to}.` };
+  return { ok: `Sent to ${to}. It can take a minute to arrive (check junk too).` };
 }
 
 /** Lets an address be emailed again (for example after the client fixed their mailbox). */
