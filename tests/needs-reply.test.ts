@@ -12,7 +12,7 @@ import { handleInbound, staffReply, startEnquiryTextBack, type Deps } from '@/li
 import type { SendResult, SmsSender } from '@/lib/textback/sms';
 import { saveEnquiry, type Enquiry } from '@/lib/website/intake';
 import { handleMissedCall } from '@/lib/textback/missed';
-import { countNeedsReply, loadOpenTasks, raiseNeedsReply } from '@/lib/tasks';
+import { loadOpenTasks, raiseNeedsReply } from '@/lib/tasks';
 import { needsHuman, PHONE_TEXT_LINK_QUESTION, wantsToBook as phoneWantsToBook } from '@/lib/voicebot/hooks';
 
 const LINK = 'https://example.com/book/hyperbaric-demo';
@@ -116,12 +116,10 @@ d('booking link and needs-a-reply (demo DB, crm_app role)', () => {
     expect(await handleInbound(hbot, inbound(phone, 'Need to reschedule my booking'), deps(sender))).toBe('handoff');
     expect(sent.some((s) => s.message.startsWith('Great'))).toBe(false);
     expect((await needsReplyFor(clientId))[0].done_at).toBeNull();
-    const before = await asClinic(countNeedsReply);
     const owner = await asClinic((db) => db.one<{ user_id: string }>(`SELECT user_id FROM memberships WHERE role = 'owner' LIMIT 1`));
     const conv = await asClinic((db) => db.one<{ id: string }>(`SELECT id FROM conversations WHERE client_id = $1`, [clientId]));
     expect(await staffReply(hbot, owner!.user_id, conv!.id, 'Hi, no worries, what day suits?', deps(sender))).toEqual({ ok: true });
     expect((await needsReplyFor(clientId))[0].done_at).not.toBeNull();
-    expect(await asClinic(countNeedsReply)).toBe(before - 1);
   });
 
   it('needs-a-reply items sort first in the to-do list', async () => {

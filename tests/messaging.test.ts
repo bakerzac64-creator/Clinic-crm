@@ -99,7 +99,9 @@ if (url) {
 async function inClinic<T>(clinicId: string, fn: (c: pg.PoolClient, db: Db) => Promise<T>) {
   const c = await app.connect();
   try {
-    await c.query('BEGIN');
+    // One snapshot per test: other test files add enquiries and texts to the same demo
+    // clinic in parallel, and under READ COMMITTED those would show up between two runs.
+    await c.query('BEGIN ISOLATION LEVEL REPEATABLE READ');
     await c.query("SELECT set_config('app.clinic_id', $1, true)", [clinicId]);
     const db: Db = {
       query: async (sql, params) => (await c.query(sql, params)).rows,
