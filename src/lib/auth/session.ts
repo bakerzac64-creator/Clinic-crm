@@ -21,7 +21,7 @@ export interface SessionState {
   sessionId: string;
   mfaPassed: boolean;
   user: SessionUser;
-  clinic: { id: string; name: string; timezone: string } | null;
+  clinic: { id: string; name: string; timezone: string; spaceWord: string; clinicType: string } | null;
   role: Role | null;
   permissions: Set<Permission>;
   /** Set when a platform admin is inside a clinic under an owner's support grant. */
@@ -99,22 +99,22 @@ export async function getSession(): Promise<SessionState | null> {
 
   if (row.active_clinic_id) {
     const m = await withTenant({ clinicId: row.active_clinic_id, userId: row.id }, (db) =>
-      db.one<{ role: Role; permission_overrides: Record<string, boolean>; id: string; name: string; timezone: string }>(
-        `SELECT m.role, m.permission_overrides, c.id, c.name, c.timezone
+      db.one<{ role: Role; permission_overrides: Record<string, boolean>; id: string; name: string; timezone: string; space_word: string; clinic_type: string }>(
+        `SELECT m.role, m.permission_overrides, c.id, c.name, c.timezone, c.space_word, c.clinic_type
          FROM memberships m JOIN clinics c ON c.id = m.clinic_id
          WHERE m.user_id = $1 AND m.clinic_id = $2 AND m.status = 'active' AND c.status <> 'closed'`,
         [row.id, row.active_clinic_id],
       ),
     );
     if (m) {
-      clinic = { id: m.id, name: m.name, timezone: m.timezone };
+      clinic = { id: m.id, name: m.name, timezone: m.timezone, spaceWord: m.space_word, clinicType: m.clinic_type };
       role = m.role;
       permissions = permissionsFor(m.role, m.permission_overrides);
     } else if (row.is_platform_admin) {
       // No membership: only an unexpired, unrevoked grant from the clinic lets support in.
       const g = await withTenant({ clinicId: row.active_clinic_id, userId: row.id }, (db) =>
-        db.one<{ grant_id: string; scope: SupportScope; expires_at: Date; id: string; name: string; timezone: string }>(
-          `SELECT g.id AS grant_id, g.scope, g.expires_at, c.id, c.name, c.timezone
+        db.one<{ grant_id: string; scope: SupportScope; expires_at: Date; id: string; name: string; timezone: string; space_word: string; clinic_type: string }>(
+          `SELECT g.id AS grant_id, g.scope, g.expires_at, c.id, c.name, c.timezone, c.space_word, c.clinic_type
            FROM support_grants g JOIN clinics c ON c.id = g.clinic_id
            WHERE g.clinic_id = $2 AND g.support_user_id = $1 AND g.revoked_at IS NULL
              AND g.expires_at > now() AND c.status <> 'closed'
@@ -123,7 +123,7 @@ export async function getSession(): Promise<SessionState | null> {
         ),
       );
       if (g) {
-        clinic = { id: g.id, name: g.name, timezone: g.timezone };
+        clinic = { id: g.id, name: g.name, timezone: g.timezone, spaceWord: g.space_word, clinicType: g.clinic_type };
         support = { grantId: g.grant_id, scope: g.scope, expiresAt: new Date(g.expires_at) };
         permissions = supportPermissions(g.scope);
       }

@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { ActionForm } from '@/components/ActionForm';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { terms as termsFor } from '@/lib/terms';
 import { CALL_STATUS_LABELS, callStatus } from '@/lib/calls';
 import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
@@ -383,7 +384,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
             <h3>Bookings</h3>
             {bookings.length === 0 ? <p className="muted small">No bookings yet.</p> : (
               <table>
-                <thead><tr><th>When</th><th>Service</th><th>Chamber</th><th>Status</th><th className="num">Paid</th></tr></thead>
+                <thead><tr><th>When</th><th>Service</th><th>{termsFor(s.clinic.spaceWord).Space}</th><th>Status</th><th className="num">Paid</th></tr></thead>
                 <tbody>
                   {bookings.map((b) => (
                     <tr key={b.id}>

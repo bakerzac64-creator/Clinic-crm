@@ -1,6 +1,7 @@
 'use server';
 
 import { requireClinicUser, requestMeta, tenantDb } from '@/lib/auth/session';
+import { clinicTypeLabel } from '@/lib/terms';
 import { audit } from '@/lib/audit';
 import { askAssistant, assistantConfigured, cleanHistory, NOT_SET_UP } from '@/lib/assistant/run';
 import { sectionFromPath } from '@/lib/assistant/sections';
@@ -24,6 +25,8 @@ export async function askAssistantAction(input: { question: string; page: string
     section,
     history: cleanHistory(input.history),
     clinicName: s.clinic.name,
+    clinicKind: s.clinic.clinicType === 'other' ? 'wellness clinic' : clinicTypeLabel(s.clinic.clinicType),
+    spaceWord: s.clinic.spaceWord,
     timezone: s.clinic.timezone,
     userFirstName: s.user.name.split(/\s+/)[0] || 'staff',
     permissions: s.permissions,

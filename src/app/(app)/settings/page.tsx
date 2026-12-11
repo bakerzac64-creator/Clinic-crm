@@ -51,6 +51,7 @@ export default async function SettingsPage() {
           <p className="muted small">{s.clinic.name} · timezone {tz}</p>
         </div>
         <div className="row">
+          {s.permissions.has('settings.manage') && <a className="btn secondary" href="/settings/plan">Plan and clinic</a>}
           {isOwner && <a className="btn secondary" href="/settings/staff">Staff and invites</a>}
           {s.permissions.has('settings.manage') && <a className="btn secondary" href="/settings/website">Website form</a>}
           {s.permissions.has('settings.manage') && <a className="btn secondary" href="/settings/support">Support access</a>}
@@ -84,7 +85,7 @@ export default async function SettingsPage() {
               <div className="field">
                 <label>Booking system link</label>
                 <input name="booking_app_url" type="url" defaultValue={l.booking_app_url ?? ''} maxLength={300} placeholder="https://partners.fresha.com/calendar" />
-                <div className="small muted">The Book button opens this after you pick the caller and a free chamber, so you make the booking in your own booking system.</div>
+                <div className="small muted">The Book button opens this after you pick the caller and a free room or chamber, so you make the booking in your own booking system.</div>
               </div>
             </ActionForm>
           </div>

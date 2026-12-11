@@ -2,6 +2,7 @@ import { ActionForm } from '@/components/ActionForm';
 import { ChamberDot } from '@/components/CalendarViews';
 import { CopyButton } from '@/components/CopyButton';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { terms as termsFor } from '@/lib/terms';
 import { bookHref, loadFreeWeek, parseSlot, slotKey } from '@/lib/book';
 import { clock, colourClass, duration, freeMinutes } from '@/lib/chambers';
 import { zonedTimeToUtc } from '@/lib/fresha/parse-utils';
@@ -26,6 +27,7 @@ type Caller = {
  */
 export default async function BookPage({ searchParams }: { searchParams: Promise<Params> }) {
   const s = await requireClinicUser('clients.read');
+  const T = termsFor(s.clinic.spaceWord);
   const tz = s.clinic.timezone;
   const p = await searchParams;
   const q = (p.q ?? '').trim().slice(0, 80);
@@ -84,7 +86,7 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
       <div className="page-head">
         <div>
           <h1>Book a client</h1>
-          <p className="muted small">Find the caller, pick a free chamber, then book it in your booking system. It shows on the calendar here once the booking comes through.</p>
+          <p className="muted small">Find the caller, pick a free {T.space}, then book it in your booking system. It shows on the calendar here once the booking comes through.</p>
         </div>
       </div>
 
@@ -159,11 +161,11 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
           <section className={`card book-go${caller && slot ? ' ready' : ''}`}>
             <h3>3. Book it in your booking system</h3>
             {!caller || !slot ? (
-              <p className="muted small">{!caller && !slot ? 'Choose the caller and a free chamber above.' : !caller ? 'Now choose who’s calling.' : 'Now pick a free chamber.'}</p>
+              <p className="muted small">{!caller && !slot ? `Choose the caller and a free ${T.space} above.` : !caller ? 'Now choose who’s calling.' : `Now pick a free ${T.space}.`}</p>
             ) : (
               <>
                 <p>
-                  <strong>{fullName(caller)}</strong> · <span className={colourClass(chamber)}><ChamberDot c={chamber} /></span> {slotText ?? 'that chamber is no longer listed'}
+                  <strong>{fullName(caller)}</strong> · <span className={colourClass(chamber)}><ChamberDot c={chamber} /></span> {slotText ?? `that ${T.space} is no longer listed`}
                 </p>
                 <div className="row" style={{ flexWrap: 'wrap', gap: 8 }}>
                   {bookingUrl
@@ -192,14 +194,14 @@ export default async function BookPage({ searchParams }: { searchParams: Promise
         {/* 2. Which chamber */}
         <section className="card">
           <div className="row" style={{ justifyContent: 'space-between' }}>
-            <h3 style={{ margin: 0 }}>2. Pick a free chamber</h3>
+            <h3 style={{ margin: 0 }}>2. Pick a free {T.space}</h3>
             <div className="row small">
               {week.prev && <a href={bookHref({ ...keep, from: week.prev === week.today ? undefined : week.prev })}>← Earlier</a>}
               <a href={bookHref({ ...keep, from: week.next })}>Later →</a>
             </div>
           </div>
           <p className="small muted">Gaps of {duration(week.minLen)} or more inside opening hours, from now on.</p>
-          {week.chambers.length === 0 && <p className="muted">No chambers or rooms yet. They come in with your booking system import.</p>}
+          {week.chambers.length === 0 && <p className="muted">No {T.spaces} yet. They come in with your booking system import.</p>}
           {week.days.filter((d) => !d.past).map(({ day, rows }) => {
             const total = rows.reduce((a, r) => a + freeMinutes(r.free), 0);
             return (
