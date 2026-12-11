@@ -9,6 +9,7 @@ import { gridHours, layoutDay, minuteOfDay, type Day } from '@/lib/calendar';
 import {
   clock, closedRanges, colourClass, duration, freeFrom, freeMinutes, isSpace, planDay, type Chamber, type Span,
 } from '@/lib/chambers';
+import { terms as termsFor, type Terms } from '@/lib/terms';
 import type { Appt } from '@/lib/calendar-data';
 import { fullName } from '@/lib/format';
 import { NowLine } from './NowLine';
@@ -63,10 +64,10 @@ export function ChamberDot({ c }: { c: Chamber | undefined }) {
 }
 
 /** Which colour is which chamber. */
-export function ChamberKey({ chambers }: { chambers: Chamber[] }) {
+export function ChamberKey({ chambers, terms = termsFor('room') }: { chambers: Chamber[]; terms?: Terms }) {
   if (!chambers.length) return null;
   return (
-    <div className="ch-key small muted" aria-label="Chamber colours">
+    <div className="ch-key small muted" aria-label={`${terms.Space} colours`}>
       {chambers.map((c) => <span key={c.id}><ChamberDot c={c} /> {c.name}</span>)}
       {chambers.some(isSpace) && <span><span className="ch-free-swatch" aria-hidden="true" /> Free</span>}
     </div>
@@ -149,8 +150,8 @@ type Col = {
  * gets its own column with its free gaps marked and closed hours shaded; across
  * a week, columns are days and each block takes its chamber's colour.
  */
-export function CalGrid({ days, byDay, tz, todayKey, chambers = [], minLen = 30, hourPx = 48, now = new Date() }: {
-  days: Day[]; byDay: Map<string, Appt[]>; tz: string; todayKey: string; chambers?: Chamber[]; minLen?: number; hourPx?: number; now?: Date;
+export function CalGrid({ days, byDay, tz, todayKey, chambers = [], minLen = 30, hourPx = 48, now = new Date(), terms = termsFor('room') }: {
+  days: Day[]; byDay: Map<string, Appt[]>; tz: string; todayKey: string; chambers?: Chamber[]; minLen?: number; hourPx?: number; now?: Date; terms?: Terms;
 }) {
   const mins = (a: Appt) => {
     const start = minuteOfDay(new Date(a.starts_at), tz);
@@ -167,7 +168,7 @@ export function CalGrid({ days, byDay, tz, todayKey, chambers = [], minLen = 30,
     cols = rows
       .filter((r) => isSpace(r.chamber) || r.appts.length > 0) // a practitioner column only when they have bookings
       .map((r) => ({ key: r.chamber.id, day, items: r.appts, chamber: r.chamber, open: isSpace(r.chamber) ? r.open : null, free: r.free, freeTotal: freeMinutes(r.free) }));
-    if (other.length) cols.push({ key: 'other', day, items: other, label: 'No chamber', open: null, free: [], freeTotal: 0 });
+    if (other.length) cols.push({ key: 'other', day, items: other, label: `No ${terms.space}`, open: null, free: [], freeTotal: 0 });
   } else {
     cols = days.map((day) => {
       const rows = chambers.length ? planDay(day, chambers, byDay.get(day.key) ?? [], tz, freeFrom(day.key, todayKey, nowMin), minLen).rows : [];
@@ -191,7 +192,7 @@ export function CalGrid({ days, byDay, tz, todayKey, chambers = [], minLen = 30,
 
   return (
     <>
-      <ChamberKey chambers={split ? cols.flatMap((c) => (c.chamber ? [c.chamber] : [])) : chambers} />
+      <ChamberKey terms={terms} chambers={split ? cols.flatMap((c) => (c.chamber ? [c.chamber] : [])) : chambers} />
       <div className="cg-scroll">
         <div className="cg" style={{ gridTemplateColumns: `52px repeat(${cols.length}, minmax(${narrow ? 118 : split ? 150 : 200}px, 1fr))` }}>
           <div className="cg-corner" />
@@ -267,12 +268,12 @@ export function CalGrid({ days, byDay, tz, todayKey, chambers = [], minLen = 30,
  * Free slots, day by day and chamber by chamber: the gaps inside opening hours
  * long enough for the shortest session. For whoever is ringing clients to fill them.
  */
-export function CalFree({ days, byDay, tz, todayKey, chambers, minLen = 30, now = new Date() }: {
-  days: Day[]; byDay: Map<string, Appt[]>; tz: string; todayKey: string; chambers: Chamber[]; minLen?: number; now?: Date;
+export function CalFree({ days, byDay, tz, todayKey, chambers, minLen = 30, now = new Date(), terms = termsFor('room') }: {
+  days: Day[]; byDay: Map<string, Appt[]>; tz: string; todayKey: string; chambers: Chamber[]; minLen?: number; now?: Date; terms?: Terms;
 }) {
   const spaces = chambers.filter(isSpace);
   if (!spaces.length) {
-    return <p className="muted">No chambers or rooms yet. They come in with your booking system import, and free slots show up here once they do.</p>;
+    return <p className="muted">No {terms.spaces} yet. They come in with your booking system import, and free slots show up here once they do.</p>;
   }
   const nowMin = minuteOfDay(now, tz);
   const all = days.map((day) => {
@@ -287,7 +288,7 @@ export function CalFree({ days, byDay, tz, todayKey, chambers, minLen = 30, now 
   return (
     <>
       <p className="small muted">
-        {total ? <><strong>{duration(total)}</strong> of free chamber time {days.length > 1 ? 'this week' : 'on this day'}</> : 'No free chamber time left'}
+        {total ? <><strong>{duration(total)}</strong> of free {terms.space} time {days.length > 1 ? 'this week' : 'on this day'}</> : `No free ${terms.space} time left`}
         {' '}(gaps of {duration(minLen)} or more, inside opening hours). Who to ring: <a href="/dashboard">Follow up on the dashboard</a> lists clients due back and unused packs.
         {skipped > 0 && <> Earlier days this week are past and left out.</>}
       </p>

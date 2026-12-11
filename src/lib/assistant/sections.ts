@@ -52,20 +52,20 @@ export const GUIDE = `
 The CRM sits beside the clinic's booking system (Fresha for now). Bookings and payments stay in Fresha; the CRM holds client contact records, leads, follow-up, messages and reviews. It never holds clinical notes.
 
 ## Dashboard (owners and managers)
-- Follow up card: clients due back (past about 1.5 times their usual gap between visits, with no booking ahead; pack holders first), clients with unused pack sessions, and free chamber hours over the next 7 days. Each row has Call and Text buttons.
+- Follow up card: clients due back (past about 1.5 times their usual gap between visits, with no booking ahead; pack holders first), clients with unused pack sessions, and free room or chamber hours over the next 7 days. Each row has Call and Text buttons.
 - Today card: today's appointments, with a Day/Week toggle and a List/Grid toggle.
 - Monthly card: the latest Fresha monthly summary email (sales, appointments, average sale, occupancy, new and returning clients), plus this month so far from bookings (done and booked ahead).
-- KPIs for this week, last week and 8 weeks ago: utilisation (booked chamber hours over open chamber hours; the target is 75% for 8 weeks), sessions, new leads, new clients, won-back clients, revenue (only for people allowed to see revenue) and packs sold.
+- KPIs for this week, last week and 8 weeks ago: utilisation (booked room hours over open room hours; the target is 75% for 8 weeks), sessions, new leads, new clients, won-back clients, revenue (only for people allowed to see revenue) and packs sold.
 - "How new clients heard about you, last 8 weeks": answers to the "How did you hear about us" question, with how many came in and how many bought a pack.
 
 ## Calendar
 - Shows booked and completed appointments (cancelled and no-shows are hidden). Toggles at the top switch Day/Week and List/Grid. Arrows move between days or weeks; "Today" jumps back.
-- Each chamber, room and practitioner has its own colour. On a single day the grid has one column per chamber, with free gaps marked "Free" in green and closed hours shaded; the week grid shows each day's free chamber time. A red line marks the current time.
-- "Free slots" (next to List and Grid) lists each chamber's free gaps day by day, at least as long as the shortest session, for ringing clients to fill them.
+- Each room (or chamber, bed, studio) and practitioner has its own colour. On a single day the grid has one column per room, with free gaps marked "Free" in green and closed hours shaded; the week grid shows each day's free room time. A red line marks the current time.
+- "Free slots" (next to List and Grid) lists each room’s free gaps day by day, at least as long as the shortest session, for ringing clients to fill them.
 - Appointments come from Fresha via the CSV import and the booking notification emails; edit the booking itself in Fresha.
 
 ## Book a client (the "+ Book a client" button, top of the menu on every screen)
-- Opens in a new tab so whatever you were doing stays put. 1) Find the caller by name (or mobile or email if your role can see them), or add a new caller. 2) Pick a free chamber gap over the next 7 days ("Later" for the week after). 3) "Open Fresha" opens the clinic's booking system to make the booking there; "Copy details" copies name, contact and slot.
+- Opens in a new tab so whatever you were doing stays put. 1) Find the caller by name (or mobile or email if your role can see them), or add a new caller. 2) Pick a free room gap over the next 7 days ("Later" for the week after). 3) "Open Fresha" opens the clinic's booking system to make the booking there; "Copy details" copies name, contact and slot.
 - The booking is made in the booking system, never in the CRM, so there is one diary and online bookings can't double up. It shows on the calendar once the booking email or the next import arrives. "Booked it: remind me to check it came through" adds a task due at the booking time.
 - The booking system link is set per location in Settings.
 

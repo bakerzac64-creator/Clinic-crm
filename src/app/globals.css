@@ -333,3 +333,33 @@ a.free-chip:hover { text-decoration: none; filter: brightness(.96); }
 .book-go.ready { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .book-side { display: grid; gap: 16px; position: sticky; top: 12px; }
 @media (max-width: 900px) { .book-side { position: static; } }
+
+/* Signup */
+.auth.signup .card { max-width: 620px; }
+.signup-step { margin: 18px 0 8px; font-size: 15px; }
+.signup-two { grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 0 12px; }
+.plan-pick { display: grid; gap: 8px; margin-bottom: 10px; }
+.plan-option { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 10px 12px; cursor: pointer; }
+.plan-option input { width: auto; margin-top: 4px; }
+.plan-option > span { display: flex; flex-direction: column; gap: 2px; }
+.plan-option:has(input:checked) { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 6%, white); }
+.plan-price { color: var(--accent); font-weight: 600; }
+.seg-radio { display: flex; flex-direction: column; gap: 4px; margin-bottom: 6px; }
+.seg-radio input { width: auto; margin-right: 6px; }
+
+/* Founder console */
+.fc-kpis { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); }
+.fc-steps { display: inline-flex; gap: 3px; vertical-align: middle; }
+.fc-steps i { width: 10px; height: 10px; border-radius: 50%; background: var(--line); display: inline-block; }
+.fc-steps i.on { background: var(--accent); }
+.fc-health { display: inline-block; width: 10px; height: 10px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.fc-health.green { background: var(--accent); }
+.fc-health.amber { background: #d99a1e; }
+.fc-health.red { background: var(--danger); }
+.fc-todo { list-style: none; margin: 0; padding: 0; }
+.fc-todo li { display: flex; gap: 10px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); flex-wrap: wrap; }
+.fc-todo li:first-child { border-top: 0; }
+.fc-filters a { padding: 4px 10px; border-radius: 999px; border: 1px solid var(--line); text-decoration: none; color: var(--ink); font-size: 13px; }
+.fc-filters a.on { background: var(--accent); color: #fff; border-color: var(--accent); }
+.fc-note { border-top: 1px solid var(--line); padding: 8px 0; }
+.trial-bar { background: color-mix(in srgb, var(--accent) 10%, white); border: 1px solid color-mix(in srgb, var(--accent) 30%, white); border-radius: 8px; padding: 8px 12px; margin-bottom: 12px; display: flex; gap: 10px; justify-content: space-between; align-items: center; flex-wrap: wrap; }

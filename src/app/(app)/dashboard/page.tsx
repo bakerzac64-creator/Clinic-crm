@@ -1,4 +1,6 @@
 import { Fragment } from 'react';
+import { terms as termsFor } from '@/lib/terms';
+import { loadSetupSteps } from '@/lib/setup';
 import { CalFree, CalGrid, CalList, CalToggles, groupByDay, parseSpan, parseView } from '@/components/CalendarViews';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dayKeyOf, dayOf, weekOf } from '@/lib/calendar';
@@ -104,19 +106,23 @@ function Monthly({ m, thisMonth, showRevenue }: { m: MonthlySummaryRow | null; t
 export default async function DashboardPage({ searchParams }: { searchParams: Promise<{ cal?: string; span?: string }> }) {
   const s = await requireClinicUser('dashboard.view');
   const tz = s.clinic.timezone;
+  const T = termsFor(s.clinic.spaceWord);
   const q = await searchParams;
   const calView = parseView(q.cal, 'grid');
   const calSpan = parseSpan(q.span, 'day');
   const todayKey = dayKeyOf(new Date(), tz);
   const calDays = calSpan === 'day' ? [dayOf(tz).day] : weekOf(tz).days;
   const canContact = s.permissions.has('clients.contact_details');
-  const [d, appts, fu, savedLayout, cal, takings] = await tenantDb(s, async (db) => [
+  const [d, appts, fu, savedLayout, cal, takings, setup] = await tenantDb(s, async (db) => [
     await loadDashboard(db, tz),
     await loadAppointments(db, calDays[0].start, calDays[calDays.length - 1].end, canContact),
     await loadFollowUp(db, tz, canContact),
     await db.one<{ layout: unknown }>('SELECT layout FROM dashboard_layouts WHERE clinic_id = $1 AND user_id = $2', [s.clinic.id, s.user.id]),
     await loadChambers(db),
     s.permissions.has('revenue.view') ? await loadTakings(db, tz) : null,
+    s.permissions.has('settings.manage') && !s.support
+      ? await loadSetupSteps(db, (await db.one<{ b: string | null }>('SELECT booking_system AS b FROM clinics WHERE id = $1', [s.clinic.id]))?.b ?? null)
+      : [],
   ] as const);
   const layout = normaliseLayout(savedLayout?.layout ?? null);
   const dayName = (at: Date) => new Intl.DateTimeFormat('en-AU', { timeZone: tz, weekday: 'short', day: 'numeric', month: 'short' }).format(at);
@@ -176,7 +182,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           </section>
           <section>
             <h4>Empty slots, next 7 days <span className="badge grey">{freeTotal} h</span></h4>
-            <p className="small muted">Free chamber-hours to fill from the lists on the left.</p>
+            <p className="small muted">Free {T.space}-hours to fill from the lists on the left.</p>
             {fu.freeDays.filter((x) => x.freeHours > 0).map((x) => (
               <div className="fu-row" key={x.key}>
                 <div>
@@ -202,9 +208,9 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
           <CalToggles view={calView} span={calSpan} href={(v, sp) => `/dashboard?cal=${v}&span=${sp}`} />
         </div>
         {calView === 'grid'
-          ? <CalGrid days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} hourPx={40} chambers={cal.chambers} minLen={cal.minLen} />
+          ? <CalGrid days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} hourPx={40} chambers={cal.chambers} minLen={cal.minLen} terms={T} />
           : calView === 'free'
-            ? <CalFree days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} chambers={cal.chambers} minLen={cal.minLen} />
+            ? <CalFree days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} chambers={cal.chambers} minLen={cal.minLen} terms={T} />
             : <CalList days={calDays} byDay={byDay} tz={tz} todayKey={todayKey} single={calSpan === 'day'} chambers={cal.chambers} />}
       </div>
     ),
@@ -218,7 +224,7 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
             <i style={{ left: `${UTILISATION_GATE * 100}%` }} />
           </div>
           <div className="delta" style={{ marginTop: 6 }}>
-            {thisWeek.bookedHours.toFixed(1)} of {thisWeek.availableHours.toFixed(0)} chamber-hours · gate {pct(UTILISATION_GATE)}
+            {thisWeek.bookedHours.toFixed(1)} of {thisWeek.availableHours.toFixed(0)} {T.space}-hours · gate {pct(UTILISATION_GATE)}
           </div>
           <Delta now={d.weeks[0].utilisation} prev={d.weeks[1].utilisation} label="vs last week" format={pp} />
           <Delta now={d.weeks[0].utilisation} prev={d.weeks[2].utilisation} label="vs 8 weeks ago" format={pp} />
@@ -339,7 +345,8 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
     ),
   };
 
-  return (
+  const setupLeft = setup.filter((x) => !x.done);
+  const board = (
     <DashboardBoard
       initial={layout}
       // Keyed so React can tell the boxes apart when it reorders them.
@@ -349,5 +356,26 @@ export default async function DashboardPage({ searchParams }: { searchParams: Pr
       reset={resetDashboardLayoutAction}
       subtitle={`Calendar weeks Monday to Sunday, ${s.clinic.timezone.replace('_', ' ')} time. Bookings ahead count toward this week.`}
     />
+  );
+  if (!setupLeft.length) return board;
+  return (
+    <>
+      <div className="card" id="getting-started" style={{ marginBottom: 14 }}>
+        <div className="row" style={{ justifyContent: 'space-between' }}>
+          <h3 style={{ margin: 0 }}>Getting started</h3>
+          <span className="small muted">{setup.length - setupLeft.length} of {setup.length} done</span>
+        </div>
+        <div className="meter" style={{ marginBottom: 8 }}><span style={{ width: `${((setup.length - setupLeft.length) / setup.length) * 100}%` }} /></div>
+        <ul className="fc-todo">
+          {setup.map((x) => (
+            <li key={x.key}>
+              <span>{x.done ? '✅' : '⬜'} {x.done ? x.label : <a href={x.href}><strong>{x.label}</strong></a>}{!x.done && <span className="small muted"> · {x.hint}</span>}</span>
+            </li>
+          ))}
+        </ul>
+        <p className="small muted" style={{ marginBottom: 0 }}>Stuck on any of these? Reply to your welcome email and we’ll set it up with you.</p>
+      </div>
+      {board}
+    </>
   );
 }

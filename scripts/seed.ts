@@ -107,7 +107,8 @@ const cryoOwner = await makeUser('owner@northside.demo', 'Northside Owner');
 // ───────────────────────── Tenant 1: hyperbaric clinic ─────────────────────────
 const TZ1 = 'Australia/Brisbane';
 const hbot = (await one<{ id: string }>(
-  `INSERT INTO clinics (name, timezone, plan, status) VALUES ('Hyperbaric O2 Health (Demo)', $1, 'pilot', 'active') RETURNING id`,
+  `INSERT INTO clinics (name, timezone, plan, status, clinic_type, space_word, booking_system, signup_source, contact_phone, created_at)
+   VALUES ('Hyperbaric O2 Health (Demo)', $1, 'pilot', 'active', 'recovery', 'chamber', 'fresha', 'referral', '0491 570 110', now() - interval '40 days') RETURNING id`,
   [TZ1],
 )).id;
 await asClinic(hbot);
@@ -336,7 +337,8 @@ await q(`INSERT INTO audit_log (clinic_id, actor_kind, action, detail) VALUES ($
 // ───────────────────────── Tenant 2: isolation check ─────────────────────────
 const TZ2 = 'Australia/Sydney';
 const cryo = (await one<{ id: string }>(
-  `INSERT INTO clinics (name, timezone, plan, status) VALUES ('Northside Cryo & Float (Demo)', $1, 'trial', 'trial') RETURNING id`, [TZ2],
+  `INSERT INTO clinics (name, timezone, plan, status, clinic_type, space_word, booking_system, signup_source, contact_phone, created_at)
+   VALUES ('Northside Cryo & Float (Demo)', $1, 'trial', 'trial', 'recovery', 'room', 'fresha', 'instagram', '0491 570 156', now() - interval '18 days') RETURNING id`, [TZ2],
 )).id;
 await asClinic(cryo);
 await q(`INSERT INTO memberships (clinic_id, user_id, role) VALUES ($1, $2, 'owner'), ($1, $3, 'marketing')`, [cryo, cryoOwner, marketer]);
@@ -578,6 +580,86 @@ Give us a call and we'll do our best to fit you in.` }]);
 await q(`INSERT INTO web_widgets (clinic_id, type, settings) VALUES ($1, 'form', $2)`, [hbot, {
   heading: 'Book your first session', intro: 'Questions first? Leave your details and we’ll call you back the same day.', show_reviews: true,
 }]);
+
+
+// ───────────────────────── Plans and the founder console ─────────────────────────
+// The pilot clinic is free; Northside is on its free month. A few more made-up
+// signups in different states so the founder console has something to show.
+await q(`INSERT INTO subscriptions (clinic_id, tier, billing_cycle, price_cents, status) VALUES ($1, 'growth', 'monthly', 0, 'comped')`, [hbot]);
+await q(`INSERT INTO sessions (token_hash, user_id, active_clinic_id, mfa_passed, last_seen_at, created_at, revoked_at) VALUES (encode(gen_random_bytes(16), 'hex'), $1, $2, true, now() - interval '1 day', now() - interval '1 day', now())`, [hbotOwner, hbot]);
+await q(`INSERT INTO founder_notes (clinic_id, kind, body, created_by, created_at) VALUES ($1, 'meeting', 'Demo: pilot clinic, free while we build. Weekly catch-up.', $2, now() - interval '6 days')`, [hbot, adminId]);
+await q(`INSERT INTO subscriptions (clinic_id, tier, billing_cycle, price_cents, status, trial_ends_at, created_at)
+         VALUES ($1, 'growth', 'monthly', 34900, 'trialing', now() + interval '12 days', now() - interval '18 days')`, [cryo]);
+await q(`INSERT INTO sessions (token_hash, user_id, active_clinic_id, mfa_passed, last_seen_at, created_at) VALUES (encode(gen_random_bytes(16), 'hex'), $1, $2, true, now() - interval '2 days', now() - interval '2 days')`, [cryoOwner, cryo]);
+await q(`INSERT INTO founder_notes (clinic_id, kind, body, created_by, created_at) VALUES ($1, 'call', 'Demo: called the owner, set-up call booked. Uses Fresha; wants the float reminders.', $2, now() - interval '16 days')`, [cryo, adminId]);
+
+type DemoSignup = {
+  name: string; type: string; word: string; booking: string; source: string; owner: string; email: string; phone: string;
+  daysAgo: number; tier: string; cycle: 'monthly' | 'annual'; status: string; trialLeft?: number; paidDaysAgo?: number;
+  cancelledDaysAgo?: number; reason?: string; card?: boolean; loginDaysAgo?: number; feedDaysAgo?: number;
+  bookings?: number; contacted?: string; mfa?: boolean; task?: [string, number];
+};
+const signups: DemoSignup[] = [
+  { name: 'Coastal Physio Co (Demo)', type: 'physio', word: 'room', booking: 'cliniko', source: 'instagram', owner: 'Riley Tan', email: 'riley@coastalphysio.demo', phone: '0491 570 157', daysAgo: 0, tier: 'growth', cycle: 'monthly', status: 'trialing', trialLeft: 31, loginDaysAgo: 0, mfa: true },
+  { name: 'Pure Form Pilates (Demo)', type: 'pilates', word: 'studio', booking: 'mindbody', source: 'website', owner: 'Jordan Hale', email: 'jordan@pureform.demo', phone: '0491 570 158', daysAgo: 9, tier: 'starter', cycle: 'monthly', status: 'trialing', trialLeft: 22, loginDaysAgo: 1, feedDaysAgo: 0, bookings: 60, mfa: true, contacted: 'Demo: welcome call done. Mindbody export uploaded together; wants the website form next.', task: ['Send Pure Form the website form guide', 1] },
+  { name: 'Align Chiro Hub (Demo)', type: 'chiro', word: 'room', booking: 'nookal', source: 'search', owner: 'Casey Ng', email: 'casey@alignchiro.demo', phone: '0491 570 159', daysAgo: 27, tier: 'growth', cycle: 'annual', status: 'trialing', trialLeft: 4, loginDaysAgo: 12, feedDaysAgo: 6, bookings: 35, mfa: true, contacted: 'Demo: set-up call. Nookal export imported.' },
+  { name: 'Glow Skin Studio (Demo)', type: 'aesthetics', word: 'room', booking: 'timely', source: 'referral', owner: 'Morgan Lee', email: 'morgan@glowskin.demo', phone: '0491 571 266', daysAgo: 72, tier: 'growth', cycle: 'monthly', status: 'active', paidDaysAgo: 41, card: true, loginDaysAgo: 0, feedDaysAgo: 0, bookings: 180, mfa: true, contacted: 'Demo: monthly check-in. Happy; asked about Stripe deposits.' },
+  { name: 'Kneaded Massage (Demo)', type: 'massage', word: 'room', booking: 'fresha', source: 'supplier', owner: 'Alex Rowe', email: 'alex@kneaded.demo', phone: '0491 571 491', daysAgo: 120, tier: 'starter', cycle: 'annual', status: 'active', paidDaysAgo: 89, card: true, loginDaysAgo: 3, feedDaysAgo: 1, bookings: 140, mfa: true, contacted: 'Demo: renewed annual.' },
+  { name: 'Back In Motion Osteo (Demo)', type: 'osteo', word: 'room', booking: 'cliniko', source: 'event', owner: 'Taylor Brooks', email: 'taylor@backinmotion.demo', phone: '0491 571 804', daysAgo: 110, tier: 'starter', cycle: 'monthly', status: 'cancelled', paidDaysAgo: 80, cancelledDaysAgo: 12, reason: 'Too busy to finish set-up; went back to spreadsheets', card: true, loginDaysAgo: 20, bookings: 0, mfa: true, contacted: 'Demo: exit call. Might come back in the new year.' },
+];
+for (const d of signups) {
+  const id = (await one<{ id: string }>(
+    `INSERT INTO clinics (name, timezone, plan, status, clinic_type, space_word, booking_system, signup_source, contact_phone, created_at)
+     VALUES ($1, 'Australia/Brisbane', $2, $3, $4, $5, $6, $7, $8, now() - make_interval(days => $9)) RETURNING id`,
+    [d.name, d.tier, d.status === 'trialing' ? 'trial' : 'active', d.type, d.word, d.booking, d.source, d.phone, d.daysAgo],
+  )).id;
+  await asClinic(id);
+  const owner = await makeUser(d.email, d.owner);
+  await q(`UPDATE users SET mfa_enabled = $2 WHERE id = $1`, [owner, !!d.mfa]);
+  await q(`INSERT INTO memberships (clinic_id, user_id, role, created_at) VALUES ($1, $2, 'owner', now() - make_interval(days => $3))`, [id, owner, d.daysAgo]);
+  const price = d.status === 'comped' ? 0 : (d.tier === 'starter' ? 24900 : d.tier === 'growth' ? 34900 : 54900) * (d.cycle === 'annual' ? 10 : 1);
+  await q(
+    `INSERT INTO subscriptions (clinic_id, tier, billing_cycle, price_cents, status, trial_ends_at, paid_since, card_on_file, cancelled_at, cancel_reason, created_at)
+     VALUES ($1, $2, $3, $4, $5, CASE WHEN $6::int IS NULL THEN NULL ELSE now() + make_interval(days => $6::int) END,
+             CASE WHEN $7::int IS NULL THEN NULL ELSE now() - make_interval(days => $7::int) END, $8,
+             CASE WHEN $9::int IS NULL THEN NULL ELSE now() - make_interval(days => $9::int) END, $10, now() - make_interval(days => $11))`,
+    [id, d.tier, d.cycle, price, d.status, d.trialLeft ?? null, d.paidDaysAgo ?? null, !!d.card, d.cancelledDaysAgo ?? null, d.reason ?? null, d.daysAgo],
+  );
+  if (d.loginDaysAgo !== undefined) {
+    await q(`INSERT INTO sessions (token_hash, user_id, active_clinic_id, mfa_passed, last_seen_at, created_at, revoked_at)
+             VALUES (encode(gen_random_bytes(16), 'hex'), $1, $2, true, now() - make_interval(days => $3), now() - make_interval(days => $3), now())`, [owner, id, d.loginDaysAgo]);
+  }
+  if (d.feedDaysAgo !== undefined) {
+    await q(`INSERT INTO integrations (clinic_id, type, status, last_sync_at) VALUES ($1, $2, 'connected', now() - make_interval(days => $3))`,
+      [id, ['cliniko', 'mindbody', 'nookal'].includes(d.booking) ? d.booking : 'fresha', d.feedDaysAgo]);
+  }
+  if (d.bookings) {
+    const loc = (await one<{ id: string }>(`INSERT INTO locations (clinic_id, name, open_hours) VALUES ($1, 'Main clinic', $2) RETURNING id`, [id, OPEN_HOURS])).id;
+    void loc;
+    const clientIds: string[] = [];
+    for (let i = 0; i < Math.ceil(d.bookings / 4); i++) {
+      const p = fakePerson(500 + i);
+      clientIds.push((await one<{ id: string }>(`INSERT INTO clients (clinic_id, first_name, last_name) VALUES ($1, $2, $3) RETURNING id`, [id, p.first, p.last])).id);
+    }
+    for (let i = 0; i < d.bookings; i++) {
+      const at = new Date(now.getTime() - Math.floor(rand() * 29) * DAY);
+      await q(`INSERT INTO bookings (clinic_id, client_id, starts_at, ends_at, status, price_cents) VALUES ($1, $2, $3, $4, 'completed', 9000)`,
+        [id, clientIds[i % clientIds.length], at, new Date(at.getTime() + 3600000)]);
+    }
+  }
+  if (d.status === 'active' || d.status === 'trialing') {
+    const stage = (await one<{ id: string }>(`INSERT INTO pipeline_stages (clinic_id, name, position) VALUES ($1, 'New enquiry', 0) RETURNING id`, [id])).id;
+    await q(`INSERT INTO leads (clinic_id, client_id, pipeline_stage_id, created_at) SELECT $1, id, $2, now() - interval '3 days' FROM clients WHERE clinic_id = $1 LIMIT 4`, [id, stage]);
+  }
+  if (d.contacted) {
+    await q(`INSERT INTO founder_notes (clinic_id, kind, body, created_by, created_at) VALUES ($1, 'call', $2, $3, now() - make_interval(days => $4))`,
+      [id, d.contacted, adminId, Math.max(0, d.daysAgo - 2)]);
+  }
+  if (d.task) {
+    await q(`INSERT INTO founder_tasks (clinic_id, title, due_on, created_by) VALUES ($1, $2, (now() + make_interval(days => $3))::date, $4)`, [id, d.task[0], d.task[1], adminId]);
+  }
+}
+await q(`INSERT INTO founder_tasks (title, due_on, created_by) VALUES ('Demo: post the signup link in the Instagram bio', current_date, $1)`, [adminId]);
 
 await q(`INSERT INTO feedback (clinic_id, user_id, page, message) VALUES ($1, $2, '/dashboard', 'Demo: would love the Monday summary emailed to me.')`, [hbot, hbotOwner]);
 await q('COMMIT');

@@ -10,7 +10,7 @@ import { checkPage, MAX_PAGE_TEXT, STARTER } from '@/lib/session-pages/content';
 export async function createPageAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
   const s = await requireClinicUser('automations.edit');
   const title = String(form.get('title') ?? '').trim();
-  if (!title) return { error: 'Give the page a title, for example “Your first hyperbaric session”.' };
+  if (!title) return { error: 'Give the page a title, for example “Your first session”.' };
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '').slice(0, 60) || 'page';
   const { ip } = await requestMeta();
   const id = await tenantDb(s, async (db) => {
