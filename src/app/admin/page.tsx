@@ -5,7 +5,7 @@ import { withPlatform } from '@/lib/db';
 import { autoTodos, health, isPaying, metrics, SETUP_STEPS, setupDone, type FounderClinic } from '@/lib/founder';
 import { loadFounderClinics, loadFounderTasks } from '@/lib/founder-data';
 import { pct } from '@/lib/format';
-import { clinicTypeLabel } from '@/lib/terms';
+import { bookingSystemLabel, clinicTypeLabel } from '@/lib/terms';
 import { startSupportSessionAction } from './actions';
 import { addTaskAction, completeTaskAction, markContactedAction } from './founder-actions';
 
@@ -83,13 +83,14 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         <div className="card kpi"><div className="label">On free trial</div><div className="value">{m.trials}</div><div className="delta">worth {dollars(m.trialMrrCents)}/mo if they stay · {m.trialsEndingSoon} end within 7 days</div></div>
         <div className="card kpi"><div className="label">Signups</div><div className="value">{m.signupsThisMonth}</div><div className="delta">this month · {m.signups30d} in 30 days</div></div>
         <div className="card kpi"><div className="label">Churn (30 days)</div><div className="value">{m.churnRate30d === null ? '—' : pct(m.churnRate30d, 1)}</div><div className="delta">{m.churned30d} cancelled</div></div>
-        <div className="card kpi"><div className="label">Needs attention</div><div className="value">{m.atRisk}</div><div className="delta">red health</div></div>
+        <a className="card kpi fc-kpi-link" href="/admin?view=risk#clinics"><div className="label">Needs attention</div><div className="value">{m.atRisk}</div><div className="delta">red health · see the list →</div></a>
       </div>
 
       <div className="grid grid-2" style={{ marginBottom: 14, alignItems: 'start' }}>
         <div className="card">
-          <h3>To do</h3>
-          {todos.length === 0 && tasks.length === 0 && <p className="muted small">Nothing to chase right now.</p>}
+          <h3>My to-dos</h3>
+          <p className="small muted" style={{ marginTop: -6 }}>Things you added yourself. Tick them off when done.</p>
+          {tasks.length === 0 && <p className="muted small">Nothing on your list.</p>}
           <ul className="fc-todo">
             {tasks.map((t) => (
               <li key={t.id}>
@@ -99,17 +100,6 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
                   {t.clinic_id && <> · <a href={`/admin/clinics/${t.clinic_id}`}>{nameOf.get(t.clinic_id) ?? 'clinic'}</a></>}
                 </span>
                 <form action={completeTaskAction}><input type="hidden" name="task_id" value={t.id} /><button className="small secondary" type="submit">Done</button></form>
-              </li>
-            ))}
-            {todos.map((t, i) => (
-              <li key={`${t.clinicId}-${i}`}>
-                <span>
-                  <span className={`badge ${t.priority === 1 ? 'danger' : t.priority === 2 ? '' : 'grey'}`}>{t.priority === 1 ? 'Now' : t.priority === 2 ? 'Soon' : 'Later'}</span>{' '}
-                  <a href={`/admin/clinics/${t.clinicId}`}><strong>{t.clinic}</strong></a>: {t.text}
-                </span>
-                {t.text.startsWith('New signup') && (
-                  <form action={markContactedAction}><input type="hidden" name="clinic_id" value={t.clinicId} /><button className="small secondary" type="submit">Called them</button></form>
-                )}
               </li>
             ))}
           </ul>
@@ -122,18 +112,51 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
             <input name="due_on" type="date" style={{ width: 150 }} />
             <button type="submit" className="small">Add</button>
           </form>
+          <h3 style={{ marginTop: 22 }}>Suggested from clinic data</h3>
+          <p className="small muted" style={{ marginTop: -6 }}>Worked out automatically from each clinic’s activity. They clear themselves once the problem is fixed.</p>
+          {todos.length === 0 && <p className="muted small">Nothing to chase right now.</p>}
+          <ul className="fc-todo">
+            {todos.map((t, i) => (
+              <li key={`${t.clinicId}-${i}`}>
+                <span>
+                  <span className={`badge ${t.priority === 1 ? 'danger' : t.priority === 2 ? '' : 'grey'}`}>{t.priority === 1 ? 'Now' : t.priority === 2 ? 'Soon' : 'Later'}</span>{' '}
+                  <a href={`/admin/clinics/${t.clinicId}`}><strong>{t.clinic}</strong></a>: {t.text}
+                </span>
+                {t.text.startsWith('New signup') && (
+                  <form action={markContactedAction}><input type="hidden" name="clinic_id" value={t.clinicId} /><button className="small secondary" type="submit">Called them</button></form>
+                )}
+              </li>
+            ))}
+          </ul>
         </div>
 
         <div className="card">
-          <h3>Set-up across live clinics</h3>
+          <h3>Set-up still to do</h3>
+          <p className="small muted" style={{ marginTop: -6 }}>Each step, with the live clinics that haven’t done it yet. Call them and walk them through it.</p>
           {(() => {
             const live = clinics.filter((c) => c.sub_status !== 'cancelled');
             return SETUP_STEPS.map((st, i) => {
-              const done = live.filter((c) => setupDone(c)[i]).length;
+              const todo = live.filter((c) => !setupDone(c)[i]);
               return (
-                <div key={st.key} className="bar-row" style={{ marginBottom: 8 }}>
-                  <div className="row small" style={{ justifyContent: 'space-between' }}><span>{st.label}</span><span className="muted">{done} of {live.length}</span></div>
-                  <div className="meter"><span style={{ width: `${live.length ? (done / live.length) * 100 : 0}%` }} /></div>
+                <div key={st.key} className="fc-step">
+                  <div className="row small" style={{ justifyContent: 'space-between' }}>
+                    <strong>{st.label}</strong>
+                    <span className="muted">{todo.length === 0 ? 'all done ✓' : `${live.length - todo.length} of ${live.length} done`}</span>
+                  </div>
+                  {todo.length > 0 && (
+                    <ul className="fc-step-list">
+                      {todo.map((c) => (
+                        <li key={c.clinic_id}>
+                          <a href={`/admin/clinics/${c.clinic_id}`}>{c.name}</a>
+                          <span className="small muted">
+                            {c.owner_name ?? ''}{c.contact_phone && <> · <a href={`tel:${c.contact_phone.replace(/\s/g, '')}`}>{c.contact_phone}</a></>}
+                            {st.key === 'booking_connected' && c.booking_system && <> · uses {bookingSystemLabel(c.booking_system)}</>}
+                            {' · '}joined {since(c.created_at)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
                 </div>
               );
             });
@@ -144,11 +167,11 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
         </div>
       </div>
 
-      <div className="card table-wrap" style={{ marginBottom: 14 }}>
+      <div className="card table-wrap" id="clinics" style={{ marginBottom: 14 }}>
         <div className="row" style={{ justifyContent: 'space-between' }}>
           <h3 style={{ margin: 0 }}>Clinics</h3>
           <div className="row fc-filters">
-            {VIEWS.map((v) => <a key={v.key} href={`/admin?view=${v.key}`} className={view === v.key ? 'on' : ''}>{v.label} ({clinics.filter((c) => inView(c, v.key, now)).length})</a>)}
+            {VIEWS.map((v) => <a key={v.key} href={`/admin?view=${v.key}#clinics`} className={view === v.key ? 'on' : ''}>{v.label} ({clinics.filter((c) => inView(c, v.key, now)).length})</a>)}
           </div>
         </div>
         <table style={{ marginTop: 10 }}>
