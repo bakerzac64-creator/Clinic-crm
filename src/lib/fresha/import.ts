@@ -10,6 +10,7 @@ import { recomputeLifecycle } from '../lifecycle';
 import { splitName } from './parse-utils';
 import { resourceName, type AppointmentRow, type ClientRow } from './csv';
 import type { ParsedBookingEmail } from './email';
+import { erasedClientFor } from '../privacy';
 
 const SOURCE = 'fresha';
 
@@ -80,6 +81,12 @@ export async function importFreshaClients(db: Db, clinicId: string, rows: Client
   const stats: ImportStats = { rows: rows.length, created: 0, updated: 0, skipped: 0, consents: 0 };
   for (const r of rows) {
     const id = await findClient(db, { externalId: r.externalId, email: r.email, phoneE164: r.phoneE164 });
+    // Someone who asked to be deleted stays deleted, however often the booking system's list is imported.
+    if (!id && await erasedClientFor(db, clinicId, { email: r.email, phoneE164: r.phoneE164, externalId: r.externalId, sourceSystem: SOURCE })) {
+      stats.skipped++;
+      stats.erased = (stats.erased ?? 0) + 1;
+      continue;
+    }
     let clientId: string;
     if (id) {
       // Fill gaps only; never overwrite what staff have edited in the CRM.
@@ -244,6 +251,12 @@ export async function importFreshaAppointments(db: Db, clinicId: string, rows: A
     let clientId = await findClient(db, {
       externalId: r.clientExternalId, email: r.clientEmail, phoneE164: r.clientPhoneE164, fullName: r.clientName,
     });
+    // Past visits of someone who asked to be deleted count towards the clinic's numbers, anonymously.
+    if (!clientId) {
+      clientId = await erasedClientFor(db, clinicId, {
+        email: r.clientEmail, phoneE164: r.clientPhoneE164, externalId: r.clientExternalId, sourceSystem: SOURCE,
+      });
+    }
     if (!clientId) {
       const n = splitName(r.clientName);
       const ins = await db.one<{ id: string }>(

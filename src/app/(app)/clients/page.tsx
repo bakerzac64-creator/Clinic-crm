@@ -12,7 +12,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
   const sp = await searchParams;
   const q = (sp.q ?? '').trim();
   const stage = (sp.stage ?? '') as LifecycleStage | '';
-  const page = Math.max(1, Number(sp.page ?? 1) || 1);
+  const page = Math.min(10_000, Math.max(1, Math.floor(Number(sp.page ?? 1)) || 1));
   const canContact = s.permissions.has('clients.contact_details');
 
   const { rows, total } = await tenantDb(s, async (db) => {
@@ -55,6 +55,7 @@ export default async function ClientsPage({ searchParams }: { searchParams: Prom
 
   return (
     <>
+      {sp.erased === '1' && <div className="notice ok">Client deleted. Their details are gone; their past bookings stay as “Deleted client”.</div>}
       <div className="page-head">
         <div>
           <h1>Clients</h1>

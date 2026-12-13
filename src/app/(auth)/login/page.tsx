@@ -3,13 +3,14 @@ import { ActionForm } from '@/components/ActionForm';
 import { getSession } from '@/lib/auth/session';
 import { loginAction } from '../actions';
 
-export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string }> }) {
-  const { next } = await searchParams;
+export default async function LoginPage({ searchParams }: { searchParams: Promise<{ next?: string; closed?: string }> }) {
+  const { next, closed } = await searchParams;
   const s = await getSession();
   if (s && (!s.user.mfa_enabled || s.mfaPassed)) redirect(next && /^\/invite\/[A-Za-z0-9_-]{20,100}$/.test(next) ? next : '/');
   return (
     <div className="auth">
       <div className="card">
+        {closed === '1' && <div className="notice ok small">Your Tendwise account is closed. Thanks for using Tendwise. Get in touch within 60 days if you change your mind.</div>}
         <h1>Sign in</h1>
         <p className="muted small">Individual staff logins only. Never share your password.</p>
         <ActionForm action={loginAction} submitLabel="Sign in" pendingLabel="Signing in…">

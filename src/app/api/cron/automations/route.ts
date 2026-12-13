@@ -41,5 +41,13 @@ export async function POST(req: Request) {
       await reportError(e, { where: 'cron automations', clinicId: clinic_id });
     }
   }
-  return NextResponse.json({ ok: failed === 0, clinics: clinics.length, drafted, queued, sentTexts, sentEmails, campaignTexts, failed });
+  // Clinics closed more than 60 days ago: delete their data for good (src/lib/privacy.ts).
+  let purged = 0;
+  try {
+    purged = (await withAuthDb(null, (db) => db.one<{ n: number }>('SELECT purge_closed_clinics() AS n')))?.n ?? 0;
+  } catch (e) {
+    failed++;
+    await reportError(e, { where: 'cron purge closed clinics' });
+  }
+  return NextResponse.json({ ok: failed === 0, clinics: clinics.length, drafted, queued, sentTexts, sentEmails, campaignTexts, purged, failed });
 }
