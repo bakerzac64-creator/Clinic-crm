@@ -9,7 +9,7 @@ export async function GET(_req: Request, { params }: { params: Promise<{ kind: s
   if (!EXPORT_KINDS.some((k) => k.kind === kind)) return NextResponse.json({ error: 'not found' }, { status: 404 });
   const s = await getSession();
   // Same checks as requireClinicUser('export.all'), answered as status codes rather than redirects.
-  if (!s || (s.user.mfa_enabled && !s.mfaPassed) || !s.clinic || !s.role || s.support || !s.permissions.has('export.all') || (mfaRequired(s) && !s.user.mfa_enabled)) {
+  if (!s || (s.user.mfa_enabled && !s.mfaPassed) || !s.clinic || !s.role || s.support || !s.permissions.has('export.all') || (mfaRequired(s) && !s.user.mfa_enabled) || !s.user.email_verified) {
     return NextResponse.json({ error: 'forbidden' }, { status: 403 });
   }
   const { ip } = await requestMeta();

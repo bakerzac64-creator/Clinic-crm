@@ -15,6 +15,8 @@ export interface SessionUser {
   name: string;
   mfa_enabled: boolean;
   is_platform_admin: boolean;
+  /** False only for a self-serve signup that hasn't clicked its confirm-email link yet. */
+  email_verified: boolean;
 }
 
 export interface SessionState {
@@ -72,10 +74,10 @@ export async function getSession(): Promise<SessionState | null> {
   const row = await withAuthDb(null, (db) =>
     db.one<{
       session_id: string; mfa_passed: boolean; active_clinic_id: string | null; last_seen_at: Date;
-      id: string; email: string; name: string; mfa_enabled: boolean; is_platform_admin: boolean;
+      id: string; email: string; name: string; mfa_enabled: boolean; is_platform_admin: boolean; email_verified: boolean;
     }>(
       `SELECT s.id AS session_id, s.mfa_passed, s.active_clinic_id, s.last_seen_at,
-              u.id, u.email, u.name, u.mfa_enabled, u.is_platform_admin
+              u.id, u.email, u.name, u.mfa_enabled, u.is_platform_admin, u.email_verified_at IS NOT NULL AS email_verified
        FROM sessions s JOIN users u ON u.id = s.user_id
        WHERE s.token_hash = $1 AND s.revoked_at IS NULL
          AND s.last_seen_at > now() - make_interval(hours => $2)`,
@@ -91,6 +93,7 @@ export async function getSession(): Promise<SessionState | null> {
 
   const user: SessionUser = {
     id: row.id, email: row.email, name: row.name, mfa_enabled: row.mfa_enabled, is_platform_admin: row.is_platform_admin,
+    email_verified: row.email_verified,
   };
   let clinic: SessionState['clinic'] = null;
   let role: Role | null = null;
@@ -147,6 +150,7 @@ export async function requireClinicUser(perm?: Permission): Promise<ClinicSessio
   if (s.user.mfa_enabled && !s.mfaPassed) redirect('/login/2fa');
   if (!s.clinic || (!s.role && !s.support)) redirect(s.user.is_platform_admin ? '/admin' : '/select-clinic');
   if (mfaRequired(s) && !s.user.mfa_enabled) redirect('/setup-2fa');
+  if (!s.user.email_verified) redirect('/verify-email');
   if (perm && !s.permissions.has(perm)) redirect('/forbidden');
   return s as ClinicSession;
 }

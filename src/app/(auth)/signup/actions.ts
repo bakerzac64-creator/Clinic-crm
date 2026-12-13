@@ -8,6 +8,7 @@ import { withTenant } from '@/lib/db';
 import { createClinic, validateSignup } from '@/lib/signup';
 import { notifySignup } from '@/lib/signup-notify';
 import { reportError } from '@/lib/errors';
+import { checkTurnstile } from '@/lib/turnstile';
 
 /** At most 5 signups an hour from one address (on top of the database's global flood guard). */
 const recent = new Map<string, number[]>();
@@ -30,6 +31,9 @@ export async function signupAction(_prev: ActionResult, form: FormData): Promise
 
   const { ip } = await requestMeta();
   if (tooMany(ip)) return { error: 'Too many signups from here in the last hour. Try again later, or email hello@tendwise.com.au.' };
+  // Last, so a typo in the form doesn't use up the one-time human check.
+  const human = await checkTurnstile(String(form.get('cf-turnstile-response') ?? '') || null, ip);
+  if (!human.ok) return { error: human.error };
 
   const hash = await hashPassword(check.input.password);
   let created: { clinicId: string; userId: string } | null;

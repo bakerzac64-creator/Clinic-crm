@@ -114,7 +114,8 @@ export async function createClinic(
   );
   const clinicId = c!.id;
   const u = await db.one<{ id: string }>(
-    'INSERT INTO users (email, name, password_hash) VALUES ($1, $2, $3) RETURNING id',
+    // Not confirmed yet: the owner clicks the link in the welcome email first.
+    'INSERT INTO users (email, name, password_hash, email_verified_at) VALUES ($1, $2, $3, NULL) RETURNING id',
     [input.email, input.ownerName, passwordHash],
   );
   const userId = u!.id;
@@ -173,7 +174,7 @@ export function founderSignupEmail(a: {
   };
 }
 
-export function welcomeEmail(a: { input: SignupInput; trialEnds: Date; baseUrl: string }): { subject: string; body: string } {
+export function welcomeEmail(a: { input: SignupInput; trialEnds: Date; baseUrl: string; confirmUrl?: string | null }): { subject: string; body: string } {
   const first = a.input.ownerName.split(/\s+/)[0];
   const ends = new Intl.DateTimeFormat('en-AU', { timeZone: a.input.timezone, day: 'numeric', month: 'long' }).format(a.trialEnds);
   return {
@@ -181,11 +182,12 @@ export function welcomeEmail(a: { input: SignupInput; trialEnds: Date; baseUrl: 
     body: [
       `Hi ${first},`,
       `${a.input.clinicName} is set up on Tendwise and your free month runs until ${ends}. Nothing is charged before then, and we’ll check in before it ends.`,
+      a.confirmUrl ? `First, confirm this is your email address (the link works for 3 days):\n${a.confirmUrl}` : '',
       `Sign in any time: ${a.baseUrl}/login`,
       'Your dashboard has a short getting-started list (connect your booking system, invite your team, add the website form). We’ll also give you a call in the next day or two to help you set up.',
       'Any questions, just reply to this email.',
       'Zac\nTendwise',
-    ].join('\n\n'),
+    ].filter(Boolean).join('\n\n'),
   };
 }
 
