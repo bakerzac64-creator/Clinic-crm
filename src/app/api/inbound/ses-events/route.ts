@@ -2,6 +2,7 @@ import { NextResponse, type NextRequest } from 'next/server';
 import { withTenant } from '@/lib/db';
 import { applySesEvent, parseSesEvent } from '@/lib/email/events';
 import { isAmazonSnsUrl, verifySnsMessage, type SnsMessage } from '@/lib/inbound/ses';
+import { reportError } from '@/lib/errors';
 
 /**
  * Amazon SES sending events (bounces, complaints, deliveries) → SNS → here.
@@ -37,7 +38,7 @@ export async function POST(req: NextRequest) {
     const r = await withTenant({ clinicId: ev.clinicId, userId: null }, (db) => applySesEvent(db, ev.clinicId!, ev));
     return NextResponse.json({ status: 'processed', kind: ev.kind, ...r });
   } catch (e) {
-    console.error('ses event failed', e instanceof Error ? e.message : e);
+    await reportError(e, { where: 'SES email events' });
     // 500 so SNS retries a temporary database problem.
     return NextResponse.json({ status: 'error' }, { status: 500 });
   }

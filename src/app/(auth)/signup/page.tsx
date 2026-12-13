@@ -4,6 +4,7 @@ import { getSession } from '@/lib/auth/session';
 import { ANNUAL_MONTHS_CHARGED, DEFAULT_PLAN, dollars, PLANS } from '@/lib/billing/plans';
 import { MIN_PASSWORD } from '@/lib/invites';
 import { AU_TIMEZONES, BOOKING_SYSTEMS, CLINIC_TYPES, SIGNUP_SOURCES, SPACE_WORDS } from '@/lib/terms';
+import { TURNSTILE_SCRIPT, turnstileSiteKey } from '@/lib/turnstile';
 import { signupAction } from './actions';
 
 export const dynamic = 'force-dynamic';
@@ -17,6 +18,7 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
   const sp = await searchParams;
   const s = await getSession();
   if (s && (!s.user.mfa_enabled || s.mfaPassed) && s.clinic) redirect('/');
+  const siteKey = turnstileSiteKey();
   const src = SIGNUP_SOURCES.some((x) => x.key === sp.src) ? sp.src! : '';
   const plan = PLANS.some((p) => p.key === sp.plan) ? sp.plan! : DEFAULT_PLAN;
   const cycle = sp.cycle === 'annual' ? 'annual' : 'monthly';
@@ -132,6 +134,12 @@ export default async function SignupPage({ searchParams }: { searchParams: Promi
             <input type="checkbox" name="agree" required style={{ width: 'auto', marginTop: 3 }} />
             <span>I agree to the <a href="https://tendwise.com.au/terms.html" target="_blank" rel="noreferrer">terms</a> and <a href="https://tendwise.com.au/privacy.html" target="_blank" rel="noreferrer">privacy policy</a>, and I’m allowed to sign this clinic up.</span>
           </label>
+          {siteKey && (
+            <>
+              <script src={TURNSTILE_SCRIPT} async defer />
+              <div className="cf-turnstile" data-sitekey={siteKey} data-size="flexible" style={{ marginBottom: 12 }} />
+            </>
+          )}
         </ActionForm>
         <p className="small muted" style={{ marginTop: 14 }}>Already on Tendwise? <a href="/login">Sign in</a></p>
       </div>

@@ -103,9 +103,14 @@ export async function insertIn(db: Db, a: { clinicId: string; clientId: string; 
 export async function deliver(messageId: string, deps: Deps): Promise<boolean> {
   const loaded = await deps.withDb(async (db) => {
     const m = await db.one<{ body: string; phone_e164: string | null }>(
-      `SELECT m.body, c.phone_e164 FROM messages m JOIN clients c ON c.id = m.client_id WHERE m.id = $1 AND m.status = 'queued'`, [messageId],
+      `SELECT m.body, c.phone_e164 FROM messages m JOIN clients c ON c.id = m.client_id
+       WHERE m.id = $1 AND m.status = 'queued' FOR UPDATE OF m SKIP LOCKED`, [messageId],
     );
-    return m ? { m, sender: deps.sender ?? (await senderFor(db)) } : null;
+    if (!m) return null;
+    // Claim it before calling the SMS provider, so a second runner (an overlapping
+    // scheduler run, a retry) finds nothing to send and the client gets one text.
+    await db.query(`UPDATE messages SET status = 'sent' WHERE id = $1`, [messageId]);
+    return { m, sender: deps.sender ?? (await senderFor(db)) };
   });
   if (!loaded) return false;
   const { m, sender } = loaded;

@@ -105,3 +105,20 @@ export async function updateSubscriptionAction(form: FormData) {
   revalidatePath(`/admin/clinics/${clinicId}`);
   revalidatePath('/admin');
 }
+
+/** Reopens a closed clinic before its data is deleted (the owner changed their mind). */
+export async function reopenClinicAction(form: FormData) {
+  const s = await requirePlatformAdmin();
+  const clinicId = str(form, 'clinic_id');
+  if (!UUID.test(clinicId)) return;
+  await withPlatform(async (db) => {
+    const due = await db.one(`SELECT 1 FROM clinics WHERE id = $1 AND status = 'closed' AND delete_after > now()`, [clinicId]);
+    if (!due) return;
+    await db.query(
+      `UPDATE clinics SET status = 'active', delete_after = NULL WHERE id = $1 AND status = 'closed'`,
+      [clinicId],
+    );
+    await note(db, clinicId, s.user.id, 'Reopened the clinic after it was closed.');
+  }, s.user.id);
+  revalidatePath('/admin');
+}

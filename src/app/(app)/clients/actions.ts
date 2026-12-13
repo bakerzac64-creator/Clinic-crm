@@ -9,6 +9,7 @@ import { recordCallConsent } from '@/lib/calls';
 import { findClinicalWording } from '@/lib/clinical';
 import { findClient } from '@/lib/fresha/import';
 import { normalizeAuPhone, normalizeEmail } from '@/lib/phone';
+import { eraseClient } from '@/lib/privacy';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '').trim();
 
@@ -156,4 +157,23 @@ export async function setMarketingSmsConsentAction(form: FormData) {
     await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: granted ? 'marketing_consent.granted' : 'marketing_consent.withdrawn', entity: 'client', entityId: id, ip });
   });
   revalidatePath(`/clients/${id}`);
+}
+
+/** Owner only: erase a client who asked to be deleted (privacy request). See src/lib/privacy.ts. */
+export async function eraseClientAction(_prev: ActionResult, form: FormData): Promise<ActionResult> {
+  const s = await requireClinicUser('settings.manage');
+  const id = str(form, 'id');
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return { error: 'Client not found.' };
+  if (str(form, 'confirm').toUpperCase() !== 'DELETE') return { error: 'Type DELETE in the box to confirm.' };
+  const { ip } = await requestMeta();
+  const r = await tenantDb(s, async (db) => {
+    const out = await eraseClient(db, s.clinic.id, id);
+    if (out.ok) {
+      await audit(db, { clinicId: s.clinic.id, userId: s.user.id, action: 'client.erased', entity: 'client', entityId: id, detail: { bookingsKept: out.bookingsKept }, ip });
+    }
+    return out;
+  });
+  if (!r.ok) return { error: r.error };
+  revalidatePath('/clients');
+  redirect('/clients?erased=1');
 }

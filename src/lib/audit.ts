@@ -77,7 +77,10 @@ export type AuditAction =
   | 'email.settings_changed'
   | 'email.suppression_cleared'
   | 'clinic.signed_up'
-  | 'clinic.plan_changed';
+  | 'clinic.plan_changed'
+  | 'client.erased'
+  | 'clinic.closed'
+  | 'clinic.reopened';
 
 /**
  * Append-only audit trail. Pass clinicId = null for platform-level events

@@ -7,7 +7,7 @@ import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
 import { recipeByKey } from '@/lib/messaging/recipes';
 import { HEARD_FROM } from '@/lib/sources';
-import { addLeadForClientAction, setCallConsentAction, setMarketingSmsConsentAction, updateClientAction } from '../actions';
+import { addLeadForClientAction, eraseClientAction, setCallConsentAction, setMarketingSmsConsentAction, updateClientAction } from '../actions';
 import { setAiPausedAction, simulateClientTextAction, staffTextAction, stopTextsAction } from '../textback-actions';
 
 export const dynamic = 'force-dynamic';
@@ -399,6 +399,25 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
               </table>
             )}
           </div>
+
+          {s.permissions.has('settings.manage') && !s.support && (
+            <details className="card">
+              <summary><strong>Delete this client</strong> <span className="muted small">(if they ask you to remove their details)</span></summary>
+              <p className="small">
+                This wipes their name, mobile, email, notes, message wording, website answers, voicemails, feedback and
+                testimonials, and stops anything being sent to them. Their past bookings and payments stay as
+                “Deleted client”, so your numbers stay right. It can’t be undone.
+              </p>
+              <p className="small muted">
+                Also delete them in your booking system. If they’re still there, imports won’t bring them back, but new
+                bookings they make will add them again.
+              </p>
+              <ActionForm action={eraseClientAction} submitLabel="Delete this client for good" pendingLabel="Deleting…">
+                <input type="hidden" name="id" value={c.id} />
+                <label>Type DELETE to confirm<input name="confirm" autoComplete="off" required /></label>
+              </ActionForm>
+            </details>
+          )}
         </div>
       </div>
     </>

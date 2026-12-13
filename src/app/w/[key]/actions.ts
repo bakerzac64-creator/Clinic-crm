@@ -7,6 +7,7 @@ import { withTenant } from '@/lib/db';
 import { checkFormToken, saveEnquiry } from '@/lib/website/intake';
 import { findWidget } from '@/lib/website/widget';
 import { startEnquiryTextBack, systemDeps } from '@/lib/textback/engine';
+import { reportError } from '@/lib/errors';
 
 const str = (f: FormData, k: string) => String(f.get(k) ?? '');
 
@@ -34,7 +35,7 @@ export async function sendEnquiryAction(_prev: ActionResult, form: FormData): Pr
   // Text them back within seconds, after the form has answered (the AI may take a few seconds).
   if (form.get('sms_reply') === 'on') {
     const { clientId } = res;
-    after(() => startEnquiryTextBack(w.clinic_id, clientId, systemDeps(w.clinic_id)).catch((e) => console.error('text-back start failed', e)));
+    after(() => startEnquiryTextBack(w.clinic_id, clientId, systemDeps(w.clinic_id)).catch((e) => reportError(e, { where: 'text-back start', clinicId: w.clinic_id })));
   }
   return { ok: `Thanks, ${str(form, 'first_name').trim()}! ${w.clinic_name} will be in touch soon.` };
 }

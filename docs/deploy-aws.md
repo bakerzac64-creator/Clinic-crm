@@ -54,5 +54,7 @@ Every client email carries the clinic's name and contact line and an unsubscribe
 - [ ] TLS on the ALB, HSTS, and `APP_BASE_URL` set to the https domain.
 - [ ] `APP_ENCRYPTION_KEY` generated fresh and stored only in Secrets Manager.
 - [ ] RDS backups on, restore tested.
+- [ ] `ERROR_ALERT_EMAIL` set, plus a CloudWatch metric filter on `"event":"app_error"` with an alarm, so errors reach a person.
+- [ ] `DB_POOL_MAX` × number of app tasks stays under the RDS instance's connection limit.
 - [ ] CI runs the RLS tests on every deploy (`.github/workflows/ci.yml` already does).
 - [ ] A privacy and health-advertising lawyer has reviewed the compliance brief in the spec.

@@ -7,7 +7,7 @@ import { loadFounderClinics, loadFounderTasks } from '@/lib/founder-data';
 import { pct } from '@/lib/format';
 import { bookingSystemLabel, clinicTypeLabel } from '@/lib/terms';
 import { startSupportSessionAction } from './actions';
-import { addTaskAction, completeTaskAction, markContactedAction } from './founder-actions';
+import { addTaskAction, completeTaskAction, markContactedAction, reopenClinicAction } from './founder-actions';
 
 export const dynamic = 'force-dynamic';
 
@@ -39,7 +39,10 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
   const { view = 'all' } = await searchParams;
   const s = await requirePlatformAdmin();
   const now = new Date();
-  const { clinics, feedback, grants, tasks } = await withPlatform(async (db) => ({
+  const { clinics, feedback, grants, tasks, closed } = await withPlatform(async (db) => ({
+    closed: await db.query<{ id: string; name: string; closed_at: Date | null; delete_after: Date | null; close_reason: string | null }>(
+      `SELECT id, name, closed_at, delete_after, close_reason FROM clinics WHERE status = 'closed' ORDER BY delete_after`,
+    ),
     grants: await db.query<{ grant_id: string; clinic_id: string; clinic_name: string; scope: string; reason: string; granted_by_name: string; expires_at: Date }>(
       'SELECT * FROM my_support_grants()',
     ),
@@ -239,6 +242,32 @@ export default async function AdminPage({ searchParams }: { searchParams: Promis
           </table>
         )}
       </div>
+
+      {closed.length > 0 && (
+        <div className="card table-wrap" style={{ marginBottom: 14 }}>
+          <h3>Closed clinics</h3>
+          <p className="muted small">Their data is deleted for good on the date shown. Reopen only if the owner asks.</p>
+          <table>
+            <thead><tr><th>Clinic</th><th>Closed</th><th>Why</th><th>Data deleted</th><th /></tr></thead>
+            <tbody>
+              {closed.map((c) => (
+                <tr key={c.id}>
+                  <td>{c.name}</td>
+                  <td>{fmtDay(c.closed_at)}</td>
+                  <td className="small">{c.close_reason ?? '—'}</td>
+                  <td>{fmtDay(c.delete_after)}</td>
+                  <td>
+                    <form action={reopenClinicAction}>
+                      <input type="hidden" name="clinic_id" value={c.id} />
+                      <button className="small secondary" type="submit">Reopen</button>
+                    </form>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
 
       <div className="card table-wrap">
         <h3>Feedback inbox</h3>

@@ -4,6 +4,7 @@ import { withAuthDb, withTenant } from '@/lib/db';
 import { runAutomations } from '@/lib/messaging/engine';
 import { campaignDeps, sendDue } from '@/lib/campaigns/engine';
 import { sendDueMessages } from '@/lib/messaging/dispatch';
+import { reportError } from '@/lib/errors';
 
 /**
  * Scheduler hook: POST with `Authorization: Bearer $CRON_SECRET` every few
@@ -37,8 +38,16 @@ export async function POST(req: Request) {
       campaignTexts += c.sent;
     } catch (e) {
       failed++;
-      console.error('automation run failed', clinic_id, e instanceof Error ? e.message : e);
+      await reportError(e, { where: 'cron automations', clinicId: clinic_id });
     }
   }
-  return NextResponse.json({ ok: failed === 0, clinics: clinics.length, drafted, queued, sentTexts, sentEmails, campaignTexts, failed });
+  // Clinics closed more than 60 days ago: delete their data for good (src/lib/privacy.ts).
+  let purged = 0;
+  try {
+    purged = (await withAuthDb(null, (db) => db.one<{ n: number }>('SELECT purge_closed_clinics() AS n')))?.n ?? 0;
+  } catch (e) {
+    failed++;
+    await reportError(e, { where: 'cron purge closed clinics' });
+  }
+  return NextResponse.json({ ok: failed === 0, clinics: clinics.length, drafted, queued, sentTexts, sentEmails, campaignTexts, purged, failed });
 }
