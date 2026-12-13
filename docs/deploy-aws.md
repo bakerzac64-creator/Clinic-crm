@@ -36,6 +36,19 @@ The SNS action carries emails up to 150 KB (larger ones bounce). Fresha notifica
 
 The app keeps only the parsed booking fields from each email, never the raw body.
 
+## Outgoing email (Amazon SES, Sydney)
+
+Tendwise sends every clinic's email from its own verified domain, with the clinic's name as the sender name and the clinic's address as Reply-To (Settings → Emails to clients). Without `EMAIL_FROM_ADDRESS` and an AWS key the app stays in test mode: emails are recorded on the Messages page with a "test" mark and nothing leaves.
+
+1. Domain: `tendwise.com.au` is verified in SES ap-southeast-2 with Easy DKIM. Add a DMARC record (`_dmarc.tendwise.com.au TXT "v=DMARC1; p=none; rua=mailto:zb@tendwise.com.au"`) and, optionally, a custom MAIL FROM subdomain (`mail.tendwise.com.au`) so SPF aligns.
+2. Configuration set, e.g. `tendwise-sending`, with an **event destination** to an SNS topic `ses-sending-events` (ap-southeast-2) for **Bounce, Complaint, Delivery, Reject, Rendering failure**. Add an HTTPS subscription to `https://<app>/api/inbound/ses-events`. Set `SES_EVENTS_TOPIC_ARN` on the app first; the app checks each message's Amazon signature and topic and confirms the subscription itself.
+3. Keep the SES account-level suppression list on (bounces and complaints). The CRM keeps its own per-clinic list too, marks the client's email as bounced and adds a to-do to check it.
+4. App settings: `EMAIL_FROM_ADDRESS=hello@tendwise.com.au` (any address on the verified domain), `SES_CONFIGURATION_SET=tendwise-sending`, `SES_REGION=ap-southeast-2`, and the `clinic-crm-sender` access key (`AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`). On ECS/App Runner use a task role with `ses:SendEmail`/`ses:SendRawEmail` instead and set `SES_USE_ROLE=1`. The IAM policy must allow the configuration set as well as the identity.
+5. While SES is in the sandbox it only delivers to verified addresses (anything `@tendwise.com.au` works, since the whole domain is verified). Request production access once the website is live and the event topic is wired.
+6. The scheduler (`POST /api/cron/automations`) sends approved automation emails and texts when they are due, between 8 am and 8 pm clinic time. Messages more than 2 days overdue are dropped.
+
+Every client email carries the clinic's name and contact line and an unsubscribe link (`/u/<token>`, signed, never expires). Offer emails also carry one-click `List-Unsubscribe` headers (RFC 8058). Fresha already emails booking confirmations, reminders, review links and win-backs: those recipes stay off for Fresha clinics unless Fresha's own are turned off.
+
 ## Checklist before the first real clinic
 
 - [ ] TLS on the ALB, HSTS, and `APP_BASE_URL` set to the https domain.

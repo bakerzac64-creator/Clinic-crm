@@ -20,6 +20,8 @@ export type AuditAction =
   | 'import.chamber_mapping'
   | 'import.payments'
   | 'payment.matched'
+  | 'payment_link.connected'
+  | 'payment_link.disconnected'
   | 'inbound_email.processed'
   | 'monthly_summary.saved'
   | 'location.updated'
@@ -67,7 +69,15 @@ export type AuditAction =
   | 'textback.booking_link'
   | 'phone_ai.booking_link'
   | 'phone_ai.needs_reply'
-  | 'task.done';
+  | 'task.done'
+  | 'email.opted_out'
+  | 'email.opted_in'
+  | 'email.bounced'
+  | 'email.complaint'
+  | 'email.settings_changed'
+  | 'email.suppression_cleared'
+  | 'clinic.signed_up'
+  | 'clinic.plan_changed';
 
 /**
  * Append-only audit trail. Pass clinicId = null for platform-level events

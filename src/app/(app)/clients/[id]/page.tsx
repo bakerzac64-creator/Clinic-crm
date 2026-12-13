@@ -1,6 +1,7 @@
 import { notFound } from 'next/navigation';
 import { ActionForm } from '@/components/ActionForm';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { terms as termsFor } from '@/lib/terms';
 import { CALL_STATUS_LABELS, callStatus } from '@/lib/calls';
 import { dateOnly, dateTime, fullName, mask, money } from '@/lib/format';
 import { STAGE_LABELS, type LifecycleStage } from '@/lib/lifecycle';
@@ -24,6 +25,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
       id: string; first_name: string; last_name: string | null; phone: string | null; email: string | null;
       lifecycle_stage: LifecycleStage; source: string | null; referral_partner_id: string | null; tags: string[];
       notes: string | null; no_auto_text: boolean; last_visit_at: Date | null; phone_e164: string | null; created_at: Date; partner: string | null; source_system: string | null;
+      email_invalid_at: Date | null; email_invalid_reason: string | null;
     }>(
       `SELECT c.*, rp.name AS partner FROM clients c LEFT JOIN referral_partners rp ON rp.id = c.referral_partner_id
        WHERE c.id = $1 AND c.deleted_at IS NULL`,
@@ -176,7 +178,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
               <table>
                 <tbody>
                   <tr><td className="muted">Mobile</td><td>{show(c.phone)}</td></tr>
-                  <tr><td className="muted">Email</td><td>{show(c.email)}</td></tr>
+                  <tr><td className="muted">Email</td><td>{show(c.email)}{c.email_invalid_at && <> <span className="badge warn" title={c.email_invalid_reason ?? undefined}>Bounced: check address</span></>}</td></tr>
                   <tr><td className="muted">Source</td><td>{c.source ?? '—'}</td></tr>
                   <tr><td className="muted">Referral partner</td><td>{c.partner ?? '—'}</td></tr>
                   <tr><td className="muted">Tags</td><td>{c.tags.join(', ') || '—'}</td></tr>
@@ -382,7 +384,7 @@ export default async function ClientPage({ params }: { params: Promise<{ id: str
             <h3>Bookings</h3>
             {bookings.length === 0 ? <p className="muted small">No bookings yet.</p> : (
               <table>
-                <thead><tr><th>When</th><th>Service</th><th>Chamber</th><th>Status</th><th className="num">Paid</th></tr></thead>
+                <thead><tr><th>When</th><th>Service</th><th>{termsFor(s.clinic.spaceWord).Space}</th><th>Status</th><th className="num">Paid</th></tr></thead>
                 <tbody>
                   {bookings.map((b) => (
                     <tr key={b.id}>

@@ -4,7 +4,7 @@ const nextConfig: NextConfig = {
   // Self-contained server bundle for the Docker image (AWS ECS Fargate / App Runner, ap-southeast-2).
   output: 'standalone',
   poweredByHeader: false,
-  serverExternalPackages: ['pg'],
+  serverExternalPackages: ['pg', 'ssh2', 'ssh2-sftp-client'],
   experimental: { serverActions: { bodySizeLimit: '20mb' } }, // CSV uploads
   async headers() {
     return [

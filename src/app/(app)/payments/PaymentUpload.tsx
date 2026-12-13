@@ -17,7 +17,10 @@ export function PaymentUpload({ defaultProvider }: { defaultProvider: PaymentPro
 
   async function onFile(f: File | undefined) {
     if (!f) { setHeaders(null); return; }
-    const head = (await f.slice(0, 64 * 1024).text()).replace(/^﻿/, '').split(/\r?\n/).slice(0, 30).map(splitCsvLine);
+    const sample = (await f.slice(0, 64 * 1024).text()).replace(/^\uFEFF/, '');
+    // NAB's daily file (fixed-width, H then D lines) has no columns to check.
+    if (/^H/.test(sample) && /\nD\d{8}/.test(sample)) { setHeaders(null); setProvider('nab'); return; }
+    const head = sample.split(/\r?\n/).slice(0, 30).map(splitCsvLine);
     const i = findHeaderRow(head);
     const h = i >= 0 ? head[i] : [];
     setHeaders(h);
@@ -34,7 +37,7 @@ export function PaymentUpload({ defaultProvider }: { defaultProvider: PaymentPro
         </select>
       </div>
       <p className="small muted">{PROVIDER_INFO[provider].exportHelp}</p>
-      <div className="field"><input type="file" name="file" accept=".csv,text/csv" required onChange={(e) => onFile(e.target.files?.[0])} /></div>
+      <div className="field"><input type="file" name="file" accept=".csv,.txt,.dat,text/csv,text/plain" required onChange={(e) => onFile(e.target.files?.[0])} /></div>
       {headers && (
         <details open={missing.length > 0} style={{ marginBottom: 10 }}>
           <summary className="small">Check the columns{missing.length ? ` (couldn’t find: ${missing.join(', ')})` : ''}</summary>

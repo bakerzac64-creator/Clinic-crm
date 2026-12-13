@@ -3,11 +3,13 @@ import { NextResponse } from 'next/server';
 import { withAuthDb, withTenant } from '@/lib/db';
 import { runAutomations } from '@/lib/messaging/engine';
 import { campaignDeps, sendDue } from '@/lib/campaigns/engine';
+import { sendDueMessages } from '@/lib/messaging/dispatch';
 
 /**
  * Scheduler hook: POST with `Authorization: Bearer $CRON_SECRET` every few
  * minutes (EventBridge in AWS). Drafts messages for every active clinic, each
- * in its own tenant transaction, and sends text campaign texts that are due.
+ * in its own tenant transaction, sends approved automation texts and emails
+ * that are due, and sends text campaign texts that are due.
  * Off unless CRON_SECRET is set.
  */
 export async function POST(req: Request) {
@@ -21,11 +23,16 @@ export async function POST(req: Request) {
   let queued = 0;
   let failed = 0;
   let campaignTexts = 0;
+  let sentTexts = 0;
+  let sentEmails = 0;
   for (const { clinic_id } of clinics) {
     try {
       const r = await withTenant({ clinicId: clinic_id, userId: null }, (db) => runAutomations(db, clinic_id));
       drafted += r.drafted;
       queued += r.queued;
+      const d = await sendDueMessages({ withDb: (fn) => withTenant({ clinicId: clinic_id, userId: null }, fn) });
+      sentTexts += d.sms;
+      sentEmails += d.email;
       const c = await sendDue(clinic_id, campaignDeps(clinic_id));
       campaignTexts += c.sent;
     } catch (e) {
@@ -33,5 +40,5 @@ export async function POST(req: Request) {
       console.error('automation run failed', clinic_id, e instanceof Error ? e.message : e);
     }
   }
-  return NextResponse.json({ ok: failed === 0, clinics: clinics.length, drafted, queued, campaignTexts, failed });
+  return NextResponse.json({ ok: failed === 0, clinics: clinics.length, drafted, queued, sentTexts, sentEmails, campaignTexts, failed });
 }

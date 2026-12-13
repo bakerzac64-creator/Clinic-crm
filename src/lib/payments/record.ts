@@ -4,10 +4,18 @@
  * tenant-scoped Db, so RLS keeps each clinic to its own payments.
  */
 import type { Db } from '../db';
+import { findClient } from '../fresha/import';
 import { weekWindow } from '../dashboard';
 import { utcToZonedParts, zonedTimeToUtc } from '../fresha/parse-utils';
 import { autoPick, rankCandidates, type Candidate, type Ranked } from './match';
 import type { PaymentEvent, PaymentProvider } from './providers';
+
+/** Who paid, when the provider knows (e.g. a Square customer). Used only to find the client. */
+export interface ClientHint {
+  name: string | null;
+  email: string | null;
+  phoneE164: string | null;
+}
 
 export interface RecordStats {
   rows: number;
@@ -78,8 +86,8 @@ async function matchRefund(db: Db, id: string, e: PaymentEvent): Promise<boolean
  * it is safe; the rest wait on the Payments page.
  */
 export async function recordPayments(
-  db: Db, clinicId: string, events: (PaymentEvent & { clientName?: string | null })[],
-  opts: { provider: PaymentProvider; via: 'csv' | 'live'; importJobId?: string | null },
+  db: Db, clinicId: string, events: (PaymentEvent & { clientName?: string | null; clientHint?: ClientHint | null })[],
+  opts: { provider: PaymentProvider; via: 'csv' | 'live' | 'file'; importJobId?: string | null },
 ): Promise<RecordStats> {
   const stats: RecordStats = { rows: events.length, created: 0, duplicates: 0, matched: 0, unmatched: 0, refunds: 0 };
   for (const e of events) {
@@ -95,9 +103,18 @@ export async function recordPayments(
     let ok = false;
     if (e.kind === 'refund') ok = await matchRefund(db, ins.id, e);
     else {
-      const pick = autoPick({ paidAt: e.paidAt, amountCents: e.amountCents, clientName: e.clientName }, await loadCandidates(db, e.paidAt, ins.id));
+      const cands = await loadCandidates(db, e.paidAt, ins.id);
+      const hinted = e.clientHint ? await findClient(db, { email: e.clientHint.email, phoneE164: e.clientHint.phoneE164, fullName: e.clientHint.name }) : null;
+      // Who paid is known (a Square customer, say): their own appointment that day, at any price, or just them.
+      const own = hinted ? cands.filter((c) => c.clientId === hinted && !c.paid) : [];
+      const pick = hinted
+        ? (own.find((c) => c.priceCents === e.amountCents) ?? (own.length === 1 ? own[0] : null))
+        : autoPick({ paidAt: e.paidAt, amountCents: e.amountCents, clientName: e.clientName ?? e.clientHint?.name }, cands);
       if (pick) {
         await setMatch(db, ins.id, { clientId: pick.clientId, bookingId: pick.kind === 'booking' ? pick.id : null, packId: pick.kind === 'pack' ? pick.id : null }, 'auto', null);
+        ok = true;
+      } else if (hinted) {
+        await setMatch(db, ins.id, { clientId: hinted }, 'auto', null);
         ok = true;
       }
     }

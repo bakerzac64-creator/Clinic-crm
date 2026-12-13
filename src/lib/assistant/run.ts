@@ -46,8 +46,8 @@ export function cleanHistory(raw: unknown): Turn[] {
   return kept;
 }
 
-export function systemPrompt(clinicName: string): string {
-  return `You are the built-in assistant in a CRM used by small Australian cash-pay recovery and wellness clinics (hyperbaric oxygen, float, sauna, cold plunge and similar). You are helping the staff of ${clinicName}.
+export function systemPrompt(clinicName: string, clinicKind = 'wellness clinic', spaceWord = 'room'): string {
+  return `You are the built-in assistant in Tendwise, a CRM used by small Australian cash-pay wellness and allied-health clinics (physio, chiro, massage, aesthetics, recovery and similar). You are helping the staff of ${clinicName} (type of clinic: ${clinicKind.toLowerCase()}). Clients book into a ${spaceWord}: where the guide below says "room", it means this clinic's ${spaceWord}s.
 
 How to help:
 - Most questions are "how do I…" or "where is…". Answer those from the guide below, in plain steps that name the buttons and screens. Don't invent features; if the CRM can't do something, say so and suggest the nearest thing it can do.
@@ -70,6 +70,9 @@ export interface AskContext {
   section: SectionKey;
   history?: Turn[];
   clinicName: string;
+  /** e.g. "Physiotherapy" (clinicTypeLabel). */
+  clinicKind?: string;
+  spaceWord?: string;
   timezone: string;
   userFirstName: string;
   permissions: Set<Permission>;
@@ -119,7 +122,7 @@ export async function askAssistant(ctx: AskContext, client?: AssistantClient, en
         fallbacks: 'default',
         output_config: { effort: 'medium' },
         cache_control: { type: 'ephemeral' },
-        system: systemPrompt(ctx.clinicName),
+        system: systemPrompt(ctx.clinicName, ctx.clinicKind, ctx.spaceWord),
         // On the last round the tools stay listed (so the cached prefix holds) but the model is told to answer.
         ...(tools.length && { tools: tools as Anthropic.Beta.BetaTool[] }),
         ...(lastRound && tools.length && { tool_choice: { type: 'none' } }),

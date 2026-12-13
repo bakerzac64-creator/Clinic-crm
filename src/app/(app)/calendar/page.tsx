@@ -1,4 +1,5 @@
 import { CalFree, CalGrid, CalList, CalToggles, groupByDay, parseSpan, parseView, type CalSpan, type CalView } from '@/components/CalendarViews';
+import { terms as termsFor } from '@/lib/terms';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dayKeyOf, dayOf, weekOf } from '@/lib/calendar';
 import { loadAppointments, loadChambers } from '@/lib/calendar-data';
@@ -27,6 +28,7 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
     await loadChambers(db),
   ] as const);
   const byDay = groupByDay(days, appts);
+  const T = termsFor(s.clinic.spaceWord);
 
   // Switching between day and week keeps you on the same dates: today if it's in this week, else its Monday.
   const anchor = span === 'week' ? (week.days.some((d) => d.key === todayKey) ? todayKey : week.key) : one.day.key;
@@ -58,9 +60,9 @@ export default async function CalendarPage({ searchParams }: { searchParams: Pro
       </div>
 
       {view === 'grid'
-        ? <CalGrid days={days} byDay={byDay} tz={tz} todayKey={todayKey} chambers={chambers} minLen={minLen} />
+        ? <CalGrid days={days} byDay={byDay} tz={tz} todayKey={todayKey} chambers={chambers} minLen={minLen} terms={T} />
         : view === 'free'
-          ? <CalFree days={days} byDay={byDay} tz={tz} todayKey={todayKey} chambers={chambers} minLen={minLen} />
+          ? <CalFree days={days} byDay={byDay} tz={tz} todayKey={todayKey} chambers={chambers} minLen={minLen} terms={T} />
           : <CalList days={days} byDay={byDay} tz={tz} todayKey={todayKey} single={span === 'day'} chambers={chambers} />}
     </>
   );

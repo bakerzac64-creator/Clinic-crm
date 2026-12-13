@@ -19,6 +19,7 @@ export interface ConsentState {
 export type SkipReason =
   | 'no_mobile'
   | 'no_email'
+  | 'email_bounced'
   | 'no_marketing_consent'
   | 'opted_out'
   | 'weekly_marketing_cap';
@@ -26,6 +27,7 @@ export type SkipReason =
 export const SKIP_LABELS: Record<SkipReason, string> = {
   no_mobile: 'No mobile number',
   no_email: 'No email address',
+  email_bounced: 'Email address bounced or was reported as spam',
   no_marketing_consent: 'No marketing consent for this channel',
   opted_out: 'Opted out of messages on this channel',
   weekly_marketing_cap: 'Already had a marketing message this week',
@@ -45,9 +47,12 @@ export function checkSend(input: {
   transactionalConsent: ConsentState;
   lastMarketingAt: Date | null;
   now: Date;
+  /** The address bounced or complained (email_suppressions / clients.email_invalid_at). */
+  emailUnusable?: boolean;
 }): { ok: true } | { ok: false; reason: SkipReason } {
   if (input.channel === 'sms' && !input.phoneE164) return { ok: false, reason: 'no_mobile' };
   if (input.channel === 'email' && !input.email) return { ok: false, reason: 'no_email' };
+  if (input.channel === 'email' && input.emailUnusable) return { ok: false, reason: 'email_bounced' };
   if (input.transactionalConsent.status === 'withdrawn') return { ok: false, reason: 'opted_out' };
   if (input.purpose === 'marketing') {
     if (input.marketingConsent.status === 'withdrawn') return { ok: false, reason: 'opted_out' };

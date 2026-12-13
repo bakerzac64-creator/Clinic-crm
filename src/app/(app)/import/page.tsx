@@ -1,5 +1,6 @@
 import { ActionForm } from '@/components/ActionForm';
 import { requireClinicUser, tenantDb } from '@/lib/auth/session';
+import { terms as termsFor } from '@/lib/terms';
 import { dateTime } from '@/lib/format';
 import { importAppointmentsAction, importClientsAction, saveChamberMapAction, testEmailAction } from './actions';
 
@@ -7,6 +8,7 @@ export const dynamic = 'force-dynamic';
 
 export default async function ImportPage() {
   const s = await requireClinicUser('import.run');
+  const T = termsFor(s.clinic.spaceWord);
   const { jobs, emails, token, aliases, resources } = await tenantDb(s, async (db) => ({
     aliases: await db.query<{ id: string; external_name: string; resource_id: string | null; confirmed: boolean; bookings: number }>(
       `SELECT a.id, a.external_name, a.resource_id, a.confirmed,
@@ -69,15 +71,15 @@ export default async function ImportPage() {
         </div>
 
         <div className="card table-wrap" style={{ gridColumn: '1 / -1' }}>
-          <h2>Chambers</h2>
+          <h2>{T.Spaces}</h2>
           <p className="small muted">
-            Fresha names the chamber in the Resource or Team member column (chambers set up as team members are fine). Each name is matched
-            to a CRM chamber the first time it appears. Check the guesses here; changing one moves that name’s past bookings too.
+            Fresha names the {T.space} in the Resource or Team member column ({T.spaces} set up as team members are fine). Each name is matched
+            to a CRM {T.space} the first time it appears. Check the guesses here; changing one moves that name’s past bookings too.
           </p>
           {aliases.length === 0 ? <p className="muted small">No Fresha names yet. They appear after the first appointments import or booking email.</p> : (
-            <ActionForm action={saveChamberMapAction} submitLabel="Save chambers" pendingLabel="Saving…">
+            <ActionForm action={saveChamberMapAction} submitLabel={`Save ${T.spaces}`} pendingLabel="Saving…">
               <table>
-                <thead><tr><th>Name in Fresha</th><th>CRM chamber</th><th className="num">Bookings</th></tr></thead>
+                <thead><tr><th>Name in Fresha</th><th>CRM {T.space}</th><th className="num">Bookings</th></tr></thead>
                 <tbody>
                   {aliases.map((a) => (
                     <tr key={a.id}>
@@ -85,7 +87,7 @@ export default async function ImportPage() {
                       <td>
                         <select name={`alias_${a.id}`} style={{ minWidth: 180 }} defaultValue={a.resource_id ?? 'none'}>
                           {resources.map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
-                          <option value="none">Not a chamber (a person)</option>
+                          <option value="none">Not a {T.space} (a person)</option>
                         </select>
                       </td>
                       <td className="num">{a.bookings}</td>

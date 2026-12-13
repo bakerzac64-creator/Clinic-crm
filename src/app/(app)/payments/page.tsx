@@ -2,7 +2,11 @@ import { requireClinicUser, tenantDb } from '@/lib/auth/session';
 import { dateTime, money } from '@/lib/format';
 import { PROVIDER_INFO, type PaymentProvider } from '@/lib/payments/providers';
 import { loadTakings, loadUnmatched } from '@/lib/payments/record';
-import { matchPaymentAction } from './actions';
+import { squareConfig } from '@/lib/payments/square';
+import { loadSquareLink } from '@/lib/payments/square-link';
+import { loadNabLink } from '@/lib/payments/nab-link';
+import { ActionForm } from '@/components/ActionForm';
+import { disconnectSquareAction, matchPaymentAction, saveNabLinkAction, syncNowAction } from './actions';
 import { PaymentUpload } from './PaymentUpload';
 
 export const dynamic = 'force-dynamic';
@@ -13,11 +17,27 @@ function card(type: string | null, last4: string | null) {
   return [type, last4 ? `••${last4}` : null].filter(Boolean).join(' ') || '—';
 }
 
-export default async function PaymentsPage() {
+const SQUARE_NOTICE: Record<string, { cls: string; text: string }> = {
+  connected: { cls: 'ok', text: 'Square is connected. Payments now arrive by themselves; the last 7 days were brought in.' },
+  declined: { cls: 'warn', text: 'Square wasn’t connected: the request was declined in Square.' },
+  expired: { cls: 'warn', text: 'That Square approval expired or came back to a different clinic. Please try again.' },
+  in_use: { cls: 'error', text: 'That Square account is already connected to another clinic in Tendwise.' },
+  failed: { cls: 'error', text: 'Square couldn’t be connected. Please try again in a minute.' },
+  not_set_up: { cls: 'warn', text: 'The Square link isn’t switched on for Tendwise yet.' },
+};
+
+export default async function PaymentsPage({ searchParams }: { searchParams: Promise<{ square?: string }> }) {
   const s = await requireClinicUser('revenue.view');
+  const q = await searchParams;
+  const notice = q.square ? SQUARE_NOTICE[q.square] : undefined;
+  const canManage = s.permissions.has('settings.manage');
+  const squareReady = squareConfig() !== null;
+  const nabKeyReady = Boolean(process.env.NAB_SFTP_PRIVATE_KEY);
   const tz = s.clinic.timezone;
   const canImport = s.permissions.has('import.run');
-  const { takings, unmatched, recent, lastProvider } = await tenantDb(s, async (db) => ({
+  const { takings, unmatched, recent, lastProvider, square, nab } = await tenantDb(s, async (db) => ({
+    square: await loadSquareLink(db),
+    nab: await loadNabLink(db),
     takings: await loadTakings(db, tz),
     unmatched: await loadUnmatched(db),
     recent: await db.query<{
@@ -47,6 +67,8 @@ export default async function PaymentsPage() {
           </p>
         </div>
       </div>
+
+      {notice && <div className={`notice ${notice.cls}`}>{notice.text}</div>}
 
       <div className="grid" style={{ gridTemplateColumns: 'repeat(auto-fit, minmax(170px, 1fr))', gap: 12 }}>
         <div className="card kpi"><div className="label">Today</div><div className="value">{money(takings.todayCents)}</div></div>
@@ -97,20 +119,80 @@ export default async function PaymentsPage() {
 
       <div className="grid grid-2" style={{ marginTop: 14 }}>
         <div className="card">
-          <h2>Import payments</h2>
+          <h2>Upload a file</h2>
           {canImport ? (
             <>
-              <p className="small muted">Download your transactions as CSV from your bank or card machine provider, weekly or daily, and drop the file here. Overlapping date ranges are fine: payments already imported are skipped.</p>
+              <p className="small muted">Only needed when your card machine can’t link automatically. Download your transactions as CSV (or NAB’s daily file) and drop it here. Overlapping date ranges are fine: payments already in Tendwise are skipped.</p>
               <PaymentUpload defaultProvider={lastProvider} />
             </>
           ) : <p className="small muted">Ask the clinic owner for permission to run imports.</p>}
         </div>
         <div className="card">
-          <h2>Live links</h2>
-          <p className="small muted">CSV import works for every card machine. Live links, where payments appear as soon as the card is tapped, are coming provider by provider:</p>
+          <h2>Automatic links</h2>
+          <p className="small muted">Connect once and payments arrive by themselves, with nothing to upload.</p>
+
+          <h3 style={{ marginTop: 12 }}>Square</h3>
+          {square?.status === 'connected' ? (
+            <>
+              <p className="small"><span className="badge">Connected</span> Payments arrive within seconds of the tap.
+                {square.lastSyncAt ? ` Last checked ${dateTime(square.lastSyncAt, tz)}.` : ''}</p>
+              {square.lastError && <p className="small notice warn">{square.lastError}</p>}
+              {canManage && <form action={disconnectSquareAction}><button type="submit" className="small secondary">Disconnect Square</button></form>}
+            </>
+          ) : !squareReady ? (
+            <p className="small muted">Coming soon: one click to connect Square.</p>
+          ) : canManage ? (
+            <>
+              {square?.lastError && <p className="small notice warn">{square.lastError}</p>}
+              <a className="btn" href="/api/payments/square/connect">Connect Square</a>
+              <p className="small muted">You’ll sign in to Square and approve read-only access. Tendwise can see payments; it can never take or move money.</p>
+            </>
+          ) : <p className="small muted">Ask the clinic owner to connect Square.</p>}
+
+          <h3 style={{ marginTop: 16 }}>NAB daily file</h3>
+          {nab?.status === 'connected' && nab.settings ? (
+            <>
+              <p className="small"><span className="badge">On</span> NAB’s transaction file is collected every morning from {nab.settings.host}.
+                {nab.lastSyncAt ? ` Last checked ${dateTime(nab.lastSyncAt, tz)}.` : ' Not checked yet.'}</p>
+              {nab.lastError && <p className="small notice warn">{nab.lastError}</p>}
+            </>
+          ) : (
+            <details className="small">
+              <summary>How to set it up (needs NAB Connect)</summary>
+              <ol>
+                <li>Ask your NAB banker to switch on <strong>automated reporting</strong> in NAB Connect for your daily EFTPOS transaction file (EB165), delivered by SFTP. NAB says there’s no extra charge.</li>
+                <li>Give them Tendwise’s public key and IP address below.</li>
+                <li>When NAB confirms, enter the server details they send you here.</li>
+              </ol>
+              {nabKeyReady && process.env.NAB_SFTP_PUBLIC_KEY
+                ? <p>Tendwise public key: <code style={{ wordBreak: 'break-all' }}>{process.env.NAB_SFTP_PUBLIC_KEY}</code></p>
+                : <p className="muted">Tendwise’s key isn’t published yet. Your Tendwise contact will send it.</p>}
+              {process.env.OUTBOUND_IPS && <p>Tendwise IP address: <code>{process.env.OUTBOUND_IPS}</code></p>}
+            </details>
+          )}
+          {canManage && (
+            <details className="small" style={{ marginTop: 6 }} open={false}>
+              <summary>{nab?.status === 'connected' ? 'Change NAB server details' : 'Enter NAB’s server details'}</summary>
+              <ActionForm action={saveNabLinkAction} submitLabel="Save" pendingLabel="Saving…">
+                <div className="field"><label>Server</label><input name="host" defaultValue={nab?.settings?.host ?? ''} placeholder="from NAB’s confirmation" /></div>
+                <div className="field"><label>Port</label><input name="port" defaultValue={String(nab?.settings?.port ?? 22)} /></div>
+                <div className="field"><label>Username</label><input name="username" defaultValue={nab?.settings?.username ?? ''} /></div>
+                <div className="field"><label>Folder</label><input name="folder" defaultValue={nab?.settings?.folder ?? '/'} /></div>
+                {nab?.status === 'connected' && <div className="field"><label><input type="checkbox" name="remove" /> Switch the NAB file off</label></div>}
+              </ActionForm>
+            </details>
+          )}
+
+          {(square?.status === 'connected' || nab?.status === 'connected') && (
+            <div style={{ marginTop: 12 }}>
+              <ActionForm action={syncNowAction} submitLabel="Check now" pendingLabel="Checking…"><span /></ActionForm>
+            </div>
+          )}
+
+          <h3 style={{ marginTop: 16 }}>Other providers</h3>
           <table className="small">
             <tbody>
-              {(['square', 'stripe', 'tyro', 'nab', 'zeller', 'fresha'] as PaymentProvider[]).map((p) => (
+              {(['stripe', 'tyro', 'westpac', 'zeller', 'fresha'] as PaymentProvider[]).map((p) => (
                 <tr key={p}><td><strong>{PROVIDER_INFO[p].label}</strong></td><td>{PROVIDER_INFO[p].live}</td></tr>
               ))}
             </tbody>
