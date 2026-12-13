@@ -10,12 +10,32 @@ import pg from 'pg';
 pg.types.setTypeParser(20, (v) => Number(v));
 pg.types.setTypeParser(1700, (v) => Number(v));
 
+function envInt(name: string, fallback: number): number {
+  const n = Number(process.env[name]);
+  return Number.isInteger(n) && n > 0 ? n : fallback;
+}
+
 const globalForPg = globalThis as unknown as { crmPool?: pg.Pool };
 
 export function pool(): pg.Pool {
   if (!globalForPg.crmPool) {
     if (!process.env.DATABASE_URL) throw new Error('DATABASE_URL is not set');
-    globalForPg.crmPool = new pg.Pool({ connectionString: process.env.DATABASE_URL, max: 10 });
+    globalForPg.crmPool = new pg.Pool({
+      connectionString: process.env.DATABASE_URL,
+      max: envInt('DB_POOL_MAX', 10),
+      // Fail fast when the database is unreachable or every connection is busy,
+      // rather than leaving the page spinning.
+      connectionTimeoutMillis: envInt('DB_CONNECT_TIMEOUT_MS', 10_000),
+      idleTimeoutMillis: 30_000,
+      // Safety limits on every connection: one slow query or a transaction left
+      // open by a bug can't hold rows (or a connection) for everyone else. The idle
+      // limit is generous because payment syncs call Square/NAB mid-transaction.
+      statement_timeout: envInt('DB_STATEMENT_TIMEOUT_MS', 15_000),
+      idle_in_transaction_session_timeout: envInt('DB_IDLE_TX_TIMEOUT_MS', 120_000),
+      lock_timeout: envInt('DB_LOCK_TIMEOUT_MS', 5_000),
+    });
+    // A dropped idle connection (database restart, failover) must not crash the server.
+    globalForPg.crmPool.on('error', (e) => console.error('database pool error', e.message));
   }
   return globalForPg.crmPool;
 }

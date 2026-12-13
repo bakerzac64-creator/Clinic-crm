@@ -4,6 +4,7 @@ import { deliver, loadSettings, systemDeps } from '@/lib/textback/engine';
 import { decideMissedCall } from '@/lib/textback/missed';
 import { greetingTwiml, voiceUrls } from '@/lib/textback/voice';
 import { twiml, verifyVoiceWebhook } from '@/lib/textback/voice-webhook';
+import { reportError } from '@/lib/errors';
 
 /**
  * Twilio "A call comes in" webhook for one clinic's Tendwise number. Every call
@@ -24,7 +25,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   }));
   if (decision.messageId) {
     const id = decision.messageId;
-    after(() => deliver(id, systemDeps(v.clinicId)).catch((e) => console.error('missed-call text failed', e)));
+    after(() => deliver(id, systemDeps(v.clinicId)).catch((e) => reportError(e, { where: 'missed-call text', clinicId: v.clinicId })));
   }
   const texting = !!decision.messageId || (decision.duplicate && (decision.outcome === 'texted' || decision.outcome === 'known'));
   return twiml(greetingTwiml({ clinicName, texting, recordAction: urls.recorded, transcribeCallback: urls.transcription }));

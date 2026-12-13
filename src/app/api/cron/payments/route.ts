@@ -4,6 +4,7 @@ import { withAuthDb, withTenant } from '@/lib/db';
 import { squareConfig } from '@/lib/payments/square';
 import { syncSquare } from '@/lib/payments/square-link';
 import { syncNabFile } from '@/lib/payments/nab-link';
+import { reportError } from '@/lib/errors';
 
 /**
  * Scheduler hook for live payment links: POST with `Authorization: Bearer $CRON_SECRET`
@@ -30,7 +31,7 @@ export async function POST(req: Request) {
       if (r) { synced++; payments += r.created; } else failed++;
     } catch (e) {
       failed++;
-      console.error('payment sync failed', l.clinic_id, l.type, e instanceof Error ? e.message : e);
+      await reportError(e, { where: `cron payments (${l.type})`, clinicId: l.clinic_id });
     }
   }
   return NextResponse.json({ ok: failed === 0, links: links.length, synced, payments, failed });
