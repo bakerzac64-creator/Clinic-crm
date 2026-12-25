@@ -139,7 +139,13 @@ d('live links in the database', () => {
       await db.query('DELETE FROM payments');
       const b = (await db.one<{ id: string; client_id: string; ends_at: Date; email: string | null; first_name: string; last_name: string | null }>(
         `SELECT b.id, b.client_id, b.ends_at, c.email, c.first_name, c.last_name FROM bookings b JOIN clients c ON c.id = b.client_id
-         WHERE b.status = 'completed' AND b.price_cents IS NOT NULL AND c.email IS NOT NULL ORDER BY b.starts_at DESC LIMIT 1`,
+         WHERE b.status = 'completed' AND b.price_cents IS NOT NULL AND c.email IS NOT NULL
+           -- Only this appointment around the payment time: a same-day pack sale or second visit would make the match ambiguous.
+           AND NOT EXISTS (SELECT 1 FROM bookings o WHERE o.client_id = b.client_id AND o.id <> b.id AND o.status <> 'cancelled'
+                           AND o.starts_at BETWEEN b.starts_at - interval '1 day' AND b.starts_at + interval '1 day')
+           AND NOT EXISTS (SELECT 1 FROM pack_purchases pp WHERE pp.client_id = b.client_id
+                           AND pp.purchased_at BETWEEN b.starts_at - interval '1 day' AND b.starts_at + interval '1 day')
+         ORDER BY b.starts_at DESC LIMIT 1`,
       ))!;
       await saveSquareConnection(db, hbot, { accessToken: 'tok', refreshToken: 'ref', expiresAt: new Date(Date.now() + 20 * 86_400_000).toISOString(), merchantId: 'M-TEST' });
       expect(await loadSquareLink(db)).toMatchObject({ status: 'connected', merchantId: 'M-TEST' });
