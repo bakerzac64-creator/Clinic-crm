@@ -1,0 +1,624 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: >-
+  Clinic CRM in AWS Sydney (ap-southeast-2): network, Postgres (RDS), app on ECS Fargate
+  behind an HTTPS load balancer, secrets, logs, error alarms, scheduled jobs and the
+  GitHub deploy role. One stack per environment (prod, staging). See docs/deploy-aws.md.
+
+Parameters:
+  EnvName:
+    Type: String
+    AllowedValues: [prod, staging]
+    Default: prod
+  DomainName:
+    Type: String
+    Default: app.tendwise.com.au
+    Description: The app's web address. A certificate and DNS record are made for it.
+  HostedZoneId:
+    Type: AWS::Route53::HostedZone::Id
+    Description: Route 53 hosted zone of the domain (tendwise.com.au).
+  AlertEmail:
+    Type: String
+    Default: zb@tendwise.com.au
+    Description: Gets alarm emails (confirm the subscription email AWS sends).
+  DbInstanceClass:
+    Type: String
+    Default: db.t4g.micro
+  DbMultiAz:
+    Type: String
+    AllowedValues: ['false', 'true']
+    Default: 'false'
+    Description: true keeps a standby copy in a second Sydney data centre.
+  DbStorageGb:
+    Type: Number
+    Default: 20
+  AppTaskCount:
+    Type: Number
+    Default: 0
+    Description: Leave 0 until the first image is pushed by the deploy workflow, then set 1 (or 2).
+  CronEnabled:
+    Type: String
+    AllowedValues: [ENABLED, DISABLED]
+    Default: DISABLED
+    Description: Scheduled jobs (automations every 5 min, payments hourly). Keep DISABLED for watch mode.
+  CreateGitHubOidcProvider:
+    Type: String
+    AllowedValues: ['true', 'false']
+    Default: 'true'
+    Description: The GitHub login provider exists once per AWS account. Set false for the second stack.
+  GitHubRepo:
+    Type: String
+    Default: bakerzac64-creator/Clinic-crm
+
+Conditions:
+  IsProd: !Equals [!Ref EnvName, prod]
+  MakeOidc: !Equals [!Ref CreateGitHubOidcProvider, 'true']
+
+Resources:
+  # ---------- Network: 2 public subnets (load balancer + app), 2 private (database). No NAT gateway.
+  Vpc:
+    Type: AWS::EC2::VPC
+    Properties:
+      CidrBlock: 10.20.0.0/16
+      EnableDnsHostnames: true
+      EnableDnsSupport: true
+      Tags: [{ Key: Name, Value: !Sub 'clinic-crm-${EnvName}' }]
+  Igw:
+    Type: AWS::EC2::InternetGateway
+  IgwAttach:
+    Type: AWS::EC2::VPCGatewayAttachment
+    Properties: { VpcId: !Ref Vpc, InternetGatewayId: !Ref Igw }
+  PublicA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.0.0/20
+      AvailabilityZone: !Select [0, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: !Sub 'clinic-crm-${EnvName}-public-a' }]
+  PublicB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.16.0/20
+      AvailabilityZone: !Select [1, !GetAZs '']
+      MapPublicIpOnLaunch: true
+      Tags: [{ Key: Name, Value: !Sub 'clinic-crm-${EnvName}-public-b' }]
+  PrivateA:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.128.0/20
+      AvailabilityZone: !Select [0, !GetAZs '']
+      Tags: [{ Key: Name, Value: !Sub 'clinic-crm-${EnvName}-private-a' }]
+  PrivateB:
+    Type: AWS::EC2::Subnet
+    Properties:
+      VpcId: !Ref Vpc
+      CidrBlock: 10.20.144.0/20
+      AvailabilityZone: !Select [1, !GetAZs '']
+      Tags: [{ Key: Name, Value: !Sub 'clinic-crm-${EnvName}-private-b' }]
+  PublicRoutes:
+    Type: AWS::EC2::RouteTable
+    Properties: { VpcId: !Ref Vpc }
+  PublicDefault:
+    Type: AWS::EC2::Route
+    DependsOn: IgwAttach
+    Properties: { RouteTableId: !Ref PublicRoutes, DestinationCidrBlock: 0.0.0.0/0, GatewayId: !Ref Igw }
+  PublicARoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicA, RouteTableId: !Ref PublicRoutes }
+  PublicBRoutes:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties: { SubnetId: !Ref PublicB, RouteTableId: !Ref PublicRoutes }
+
+  AlbSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Load balancer, open to the web on 80 and 443
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIpv6: '::/0' }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 0.0.0.0/0 }
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIpv6: '::/0' }
+  AppSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: App tasks, reachable only from the load balancer
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 3000, ToPort: 3000, SourceSecurityGroupId: !Ref AlbSg }
+  DbSg:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Postgres, reachable only from app and migration tasks
+      VpcId: !Ref Vpc
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 5432, ToPort: 5432, SourceSecurityGroupId: !Ref AppSg }
+
+  # ---------- Database
+  DbSubnets:
+    Type: AWS::RDS::DBSubnetGroup
+    Properties:
+      DBSubnetGroupDescription: Private subnets for the CRM database
+      SubnetIds: [!Ref PrivateA, !Ref PrivateB]
+  DbParams:
+    Type: AWS::RDS::DBParameterGroup
+    Properties:
+      Family: postgres16
+      Description: Clinic CRM Postgres settings
+      Parameters:
+        rds.force_ssl: '1'
+  Db:
+    Type: AWS::RDS::DBInstance
+    DeletionPolicy: Snapshot
+    UpdateReplacePolicy: Snapshot
+    Properties:
+      DBInstanceIdentifier: !Sub 'clinic-crm-${EnvName}'
+      Engine: postgres
+      EngineVersion: '16'
+      DBInstanceClass: !Ref DbInstanceClass
+      AllocatedStorage: !Ref DbStorageGb
+      MaxAllocatedStorage: 100
+      StorageType: gp3
+      StorageEncrypted: true
+      MultiAZ: !Ref DbMultiAz
+      DBName: clinic_crm
+      MasterUsername: postgres
+      ManageMasterUserPassword: true
+      DBSubnetGroupName: !Ref DbSubnets
+      DBParameterGroupName: !Ref DbParams
+      VPCSecurityGroups: [!Ref DbSg]
+      PubliclyAccessible: false
+      BackupRetentionPeriod: !If [IsProd, 14, 3]
+      PreferredBackupWindow: '16:00-16:30'          # 2:00-2:30 am Brisbane
+      PreferredMaintenanceWindow: 'sun:17:00-sun:17:30'
+      CopyTagsToSnapshot: true
+      DeletionProtection: !If [IsProd, true, false]
+      AutoMinorVersionUpgrade: true
+
+  # ---------- Secrets. Generated values never appear in the template or in chat.
+  EncryptionKey:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain          # losing it makes encrypted fields (tokens, keys) unreadable
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub 'clinic-crm/${EnvName}/encryption-key'
+      Description: APP_ENCRYPTION_KEY (43 base64 characters = 32 random bytes). Never rotate by hand.
+      GenerateSecretString:
+        SecretStringTemplate: '{"note":"generated"}'
+        GenerateStringKey: APP_ENCRYPTION_KEY
+        PasswordLength: 43
+        ExcludePunctuation: true
+  AppSecrets:
+    Type: AWS::SecretsManager::Secret
+    DeletionPolicy: Retain
+    UpdateReplacePolicy: Retain
+    Properties:
+      Name: !Sub 'clinic-crm/${EnvName}/generated'
+      Description: crm_app password and the scheduler secret (generated)
+      GenerateSecretString:
+        SecretStringTemplate: '{"note":"generated"}'
+        GenerateStringKey: CRM_APP_PASSWORD
+        PasswordLength: 40
+        ExcludePunctuation: true
+  CronSecret:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub 'clinic-crm/${EnvName}/cron'
+      Description: Bearer token the scheduler sends to /api/cron/*
+      GenerateSecretString:
+        SecretStringTemplate: '{"note":"generated"}'
+        GenerateStringKey: CRON_SECRET
+        PasswordLength: 48
+        ExcludePunctuation: true
+  ManualSecrets:
+    Type: AWS::SecretsManager::Secret
+    Properties:
+      Name: !Sub 'clinic-crm/${EnvName}/manual'
+      Description: >-
+        Paste values here in the console (Retrieve secret value > Edit). Leave unused ones empty.
+      SecretString: '{"TURNSTILE_SECRET_KEY":"","ANTHROPIC_API_KEY":"","SQUARE_APP_SECRET":"","SQUARE_WEBHOOK_SIGNATURE_KEY":"","TWILIO_AUTH_TOKEN":"","NAB_SFTP_PRIVATE_KEY":""}'
+
+  # ---------- Container registry, logs, cluster
+  Repo:
+    Type: AWS::ECR::Repository
+    Condition: IsProd
+    Properties:
+      RepositoryName: clinic-crm
+      ImageScanningConfiguration: { ScanOnPush: true }
+      ImageTagMutability: MUTABLE
+      LifecyclePolicy:
+        LifecyclePolicyText: '{"rules":[{"rulePriority":1,"description":"keep last 30 images","selection":{"tagStatus":"any","countType":"imageCountMoreThan","countNumber":30},"action":{"type":"expire"}}]}'
+  AppLogs:
+    Type: AWS::Logs::LogGroup
+    Properties:
+      LogGroupName: !Sub '/clinic-crm/${EnvName}/app'
+      RetentionInDays: 90
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Sub 'clinic-crm-${EnvName}'
+      ClusterSettings: [{ Name: containerInsights, Value: disabled }]
+
+  ExecRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: sts:AssumeRole }]
+      ManagedPolicyArns: [arn:aws:iam::aws:policy/service-role/AmazonECSTaskExecutionRolePolicy]
+      Policies:
+        - PolicyName: read-app-secrets
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: secretsmanager:GetSecretValue
+                Resource: [!Ref EncryptionKey, !Ref AppSecrets, !Ref CronSecret, !Ref ManualSecrets, !GetAtt Db.MasterUserSecret.SecretArn]
+  AppRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: ecs-tasks.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: send-email-sydney
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: [ses:SendEmail, ses:SendRawEmail]
+                Resource: '*'
+                Condition: { StringEquals: { 'aws:RequestedRegion': ap-southeast-2 } }
+
+  AppTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub 'clinic-crm-${EnvName}-app'
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '512'
+      Memory: '1024'
+      RuntimePlatform: { CpuArchitecture: X86_64, OperatingSystemFamily: LINUX }
+      ExecutionRoleArn: !GetAtt ExecRole.Arn
+      TaskRoleArn: !GetAtt AppRole.Arn
+      ContainerDefinitions:
+        - Name: app
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/clinic-crm:${EnvName}'
+          Essential: true
+          PortMappings: [{ ContainerPort: 3000 }]
+          Environment:
+            - { Name: DB_HOST, Value: !GetAtt Db.Endpoint.Address }
+            - { Name: APP_BASE_URL, Value: !Sub 'https://${DomainName}' }
+            - { Name: ERROR_ALERT_EMAIL, Value: !Ref AlertEmail }
+            - { Name: FOUNDER_NOTIFY_EMAIL, Value: !Ref AlertEmail }
+            - { Name: DB_POOL_MAX, Value: '10' }
+            - { Name: SES_REGION, Value: ap-southeast-2 }
+            - { Name: SES_USE_ROLE, Value: '1' }
+            - { Name: EMAIL_FROM_ADDRESS, Value: hello@tendwise.com.au }
+            - { Name: TURNSTILE_SITE_KEY, Value: 0x4AAAAAAHBDWmp56VFl5SR7 }
+          Secrets:
+            - { Name: CRM_APP_PASSWORD, ValueFrom: !Sub '${AppSecrets}:CRM_APP_PASSWORD::' }
+            - { Name: CRON_SECRET, ValueFrom: !Sub '${CronSecret}:CRON_SECRET::' }
+            - { Name: APP_ENCRYPTION_KEY, ValueFrom: !Sub '${EncryptionKey}:APP_ENCRYPTION_KEY::' }
+            - { Name: TURNSTILE_SECRET_KEY, ValueFrom: !Sub '${ManualSecrets}:TURNSTILE_SECRET_KEY::' }
+            - { Name: ANTHROPIC_API_KEY, ValueFrom: !Sub '${ManualSecrets}:ANTHROPIC_API_KEY::' }
+            - { Name: SQUARE_APP_SECRET, ValueFrom: !Sub '${ManualSecrets}:SQUARE_APP_SECRET::' }
+            - { Name: SQUARE_WEBHOOK_SIGNATURE_KEY, ValueFrom: !Sub '${ManualSecrets}:SQUARE_WEBHOOK_SIGNATURE_KEY::' }
+            - { Name: TWILIO_AUTH_TOKEN, ValueFrom: !Sub '${ManualSecrets}:TWILIO_AUTH_TOKEN::' }
+            - { Name: NAB_SFTP_PRIVATE_KEY, ValueFrom: !Sub '${ManualSecrets}:NAB_SFTP_PRIVATE_KEY::' }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AppLogs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: app
+
+  MigrateTask:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Sub 'clinic-crm-${EnvName}-migrate'
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: '256'
+      Memory: '512'
+      RuntimePlatform: { CpuArchitecture: X86_64, OperatingSystemFamily: LINUX }
+      ExecutionRoleArn: !GetAtt ExecRole.Arn
+      ContainerDefinitions:
+        - Name: migrate
+          Image: !Sub '${AWS::AccountId}.dkr.ecr.${AWS::Region}.amazonaws.com/clinic-crm:migrate-${EnvName}'
+          Essential: true
+          Environment:
+            - { Name: DB_HOST, Value: !GetAtt Db.Endpoint.Address }
+          Secrets:
+            - { Name: DB_ADMIN_PASSWORD, ValueFrom: !Sub '${Db.MasterUserSecret.SecretArn}:password::' }
+            - { Name: CRM_APP_PASSWORD, ValueFrom: !Sub '${AppSecrets}:CRM_APP_PASSWORD::' }
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref AppLogs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: migrate
+
+  # ---------- HTTPS load balancer
+  Cert:
+    Type: AWS::CertificateManager::Certificate
+    Properties:
+      DomainName: !Ref DomainName
+      ValidationMethod: DNS
+      DomainValidationOptions: [{ DomainName: !Ref DomainName, HostedZoneId: !Ref HostedZoneId }]
+  Alb:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Sub 'clinic-crm-${EnvName}'
+      Scheme: internet-facing
+      Subnets: [!Ref PublicA, !Ref PublicB]
+      SecurityGroups: [!Ref AlbSg]
+      LoadBalancerAttributes:
+        - { Key: routing.http.drop_invalid_header_fields.enabled, Value: 'true' }
+        - { Key: idle_timeout.timeout_seconds, Value: '60' }
+  AppTargets:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref Vpc
+      Protocol: HTTP
+      Port: 3000
+      TargetType: ip
+      HealthCheckPath: /api/health
+      HealthCheckIntervalSeconds: 15
+      HealthyThresholdCount: 2
+      UnhealthyThresholdCount: 3
+      TargetGroupAttributes: [{ Key: deregistration_delay.timeout_seconds, Value: '20' }]
+  HttpsListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Protocol: HTTPS
+      Port: 443
+      SslPolicy: ELBSecurityPolicy-TLS13-1-2-2021-06
+      Certificates: [{ CertificateArn: !Ref Cert }]
+      DefaultActions: [{ Type: forward, TargetGroupArn: !Ref AppTargets }]
+  HttpListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref Alb
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: redirect
+          RedirectConfig: { Protocol: HTTPS, Port: '443', StatusCode: HTTP_301 }
+  DnsRecord:
+    Type: AWS::Route53::RecordSet
+    Properties:
+      HostedZoneId: !Ref HostedZoneId
+      Name: !Ref DomainName
+      Type: A
+      AliasTarget: { DNSName: !GetAtt Alb.DNSName, HostedZoneId: !GetAtt Alb.CanonicalHostedZoneID }
+
+  AppService:
+    Type: AWS::ECS::Service
+    DependsOn: HttpsListener
+    Properties:
+      ServiceName: app
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      TaskDefinition: !Ref AppTask
+      DesiredCount: !Ref AppTaskCount
+      HealthCheckGracePeriodSeconds: 60
+      DeploymentConfiguration:
+        MinimumHealthyPercent: 100
+        MaximumPercent: 200
+        DeploymentCircuitBreaker: { Enable: true, Rollback: true }
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED     # outbound internet without a NAT gateway; inbound only from the ALB
+          Subnets: [!Ref PublicA, !Ref PublicB]
+          SecurityGroups: [!Ref AppSg]
+      LoadBalancers: [{ ContainerName: app, ContainerPort: 3000, TargetGroupArn: !Ref AppTargets }]
+
+  # ---------- Alarms -> email
+  Alerts:
+    Type: AWS::SNS::Topic
+    Properties:
+      TopicName: !Sub 'clinic-crm-${EnvName}-alerts'
+      Subscription: [{ Protocol: email, Endpoint: !Ref AlertEmail }]
+  AppErrorFilter:
+    Type: AWS::Logs::MetricFilter
+    Properties:
+      LogGroupName: !Ref AppLogs
+      FilterPattern: '{ $.event = "app_error" }'
+      MetricTransformations:
+        - { MetricNamespace: !Sub 'ClinicCRM/${EnvName}', MetricName: AppErrors, MetricValue: '1', DefaultValue: 0 }
+  AppErrorAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The app logged errors (see /clinic-crm logs, event app_error)
+      Namespace: !Sub 'ClinicCRM/${EnvName}'
+      MetricName: AppErrors
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 1
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  Alb5xxAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: The app returned 5 or more server errors in 5 minutes
+      Namespace: AWS/ApplicationELB
+      MetricName: HTTPCode_Target_5XX_Count
+      Dimensions: [{ Name: LoadBalancer, Value: !GetAtt Alb.LoadBalancerFullName }]
+      Statistic: Sum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 5
+      ComparisonOperator: GreaterThanOrEqualToThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+  NoHealthyAppAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: No healthy app task behind the load balancer (site down)
+      Namespace: AWS/ApplicationELB
+      MetricName: HealthyHostCount
+      Dimensions:
+        - { Name: LoadBalancer, Value: !GetAtt Alb.LoadBalancerFullName }
+        - { Name: TargetGroup, Value: !GetAtt AppTargets.TargetGroupFullName }
+      Statistic: Minimum
+      Period: 60
+      EvaluationPeriods: 3
+      Threshold: 1
+      ComparisonOperator: LessThanThreshold
+      TreatMissingData: notBreaching
+      AlarmActions: [!Ref Alerts]
+      OKActions: [!Ref Alerts]
+  DbCpuAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Database CPU above 80% for 15 minutes
+      Namespace: AWS/RDS
+      MetricName: CPUUtilization
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Db }]
+      Statistic: Average
+      Period: 300
+      EvaluationPeriods: 3
+      Threshold: 80
+      ComparisonOperator: GreaterThanThreshold
+      AlarmActions: [!Ref Alerts]
+  DbStorageAlarm:
+    Type: AWS::CloudWatch::Alarm
+    Properties:
+      AlarmDescription: Database free storage below 3 GB
+      Namespace: AWS/RDS
+      MetricName: FreeStorageSpace
+      Dimensions: [{ Name: DBInstanceIdentifier, Value: !Ref Db }]
+      Statistic: Minimum
+      Period: 300
+      EvaluationPeriods: 1
+      Threshold: 3000000000
+      ComparisonOperator: LessThanThreshold
+      AlarmActions: [!Ref Alerts]
+
+  # ---------- Scheduled jobs (EventBridge -> HTTPS with the cron bearer token)
+  CronConnection:
+    Type: AWS::Events::Connection
+    Properties:
+      AuthorizationType: API_KEY
+      AuthParameters:
+        ApiKeyAuthParameters:
+          ApiKeyName: Authorization
+          ApiKeyValue: !Sub 'Bearer {{resolve:secretsmanager:${CronSecret}:SecretString:CRON_SECRET}}'
+  AutomationsDest:
+    Type: AWS::Events::ApiDestination
+    Properties:
+      ConnectionArn: !GetAtt CronConnection.Arn
+      HttpMethod: POST
+      InvocationEndpoint: !Sub 'https://${DomainName}/api/cron/automations'
+      InvocationRateLimitPerSecond: 1
+  PaymentsDest:
+    Type: AWS::Events::ApiDestination
+    Properties:
+      ConnectionArn: !GetAtt CronConnection.Arn
+      HttpMethod: POST
+      InvocationEndpoint: !Sub 'https://${DomainName}/api/cron/payments'
+      InvocationRateLimitPerSecond: 1
+  CronInvokeRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement: [{ Effect: Allow, Principal: { Service: events.amazonaws.com }, Action: sts:AssumeRole }]
+      Policies:
+        - PolicyName: invoke-cron
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action: events:InvokeApiDestination
+                Resource: [!GetAtt AutomationsDest.Arn, !GetAtt PaymentsDest.Arn]
+  AutomationsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Run automations every 5 minutes
+      ScheduleExpression: rate(5 minutes)
+      State: !Ref CronEnabled
+      Targets:
+        - { Id: automations, Arn: !GetAtt AutomationsDest.Arn, RoleArn: !GetAtt CronInvokeRole.Arn, RetryPolicy: { MaximumRetryAttempts: 0 } }
+  PaymentsRule:
+    Type: AWS::Events::Rule
+    Properties:
+      Description: Catch up payment links hourly
+      ScheduleExpression: rate(1 hour)
+      State: !Ref CronEnabled
+      Targets:
+        - { Id: payments, Arn: !GetAtt PaymentsDest.Arn, RoleArn: !GetAtt CronInvokeRole.Arn, RetryPolicy: { MaximumRetryAttempts: 2 } }
+
+  # ---------- GitHub Actions deploy role (no stored AWS keys)
+  GitHubOidc:
+    Type: AWS::IAM::OIDCProvider
+    Condition: MakeOidc
+    Properties:
+      Url: https://token.actions.githubusercontent.com
+      ClientIdList: [sts.amazonaws.com]
+  DeployRole:
+    Type: AWS::IAM::Role
+    Properties:
+      RoleName: !Sub 'clinic-crm-${EnvName}-deploy'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Federated: !If
+                - MakeOidc
+                - !Ref GitHubOidc
+                - !Sub 'arn:aws:iam::${AWS::AccountId}:oidc-provider/token.actions.githubusercontent.com'
+            Action: sts:AssumeRoleWithWebIdentity
+            Condition:
+              StringEquals: { 'token.actions.githubusercontent.com:aud': sts.amazonaws.com }
+              StringLike:
+                'token.actions.githubusercontent.com:sub':
+                  - !Sub 'repo:${GitHubRepo}:ref:refs/heads/main'
+                  - !Sub 'repo:${GitHubRepo}:environment:${EnvName}'
+      Policies:
+        - PolicyName: deploy
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - { Effect: Allow, Action: ecr:GetAuthorizationToken, Resource: '*' }
+              - Effect: Allow
+                Action: [ecr:BatchCheckLayerAvailability, ecr:BatchGetImage, ecr:CompleteLayerUpload, ecr:InitiateLayerUpload, ecr:PutImage, ecr:UploadLayerPart, ecr:DescribeImages]
+                Resource: !Sub 'arn:aws:ecr:${AWS::Region}:${AWS::AccountId}:repository/clinic-crm'
+              - Effect: Allow
+                Action: [ecs:RunTask, ecs:DescribeTasks, ecs:UpdateService, ecs:DescribeServices, cloudformation:DescribeStacks]
+                Resource: '*'
+              - Effect: Allow
+                Action: iam:PassRole
+                Resource: [!GetAtt ExecRole.Arn, !GetAtt AppRole.Arn]
+              - Effect: Allow
+                Action: [logs:GetLogEvents]
+                Resource: !GetAtt AppLogs.Arn
+
+Outputs:
+  AppUrl:
+    Value: !Sub 'https://${DomainName}'
+  ClusterName:
+    Value: !Ref Cluster
+  ServiceName:
+    Value: !GetAtt AppService.Name
+  MigrateTaskFamily:
+    Value: !Sub 'clinic-crm-${EnvName}-migrate'
+  AppSubnets:
+    Value: !Join [',', [!Ref PublicA, !Ref PublicB]]
+  AppSecurityGroup:
+    Value: !Ref AppSg
+  LogGroup:
+    Value: !Ref AppLogs
+  DeployRoleArn:
+    Value: !GetAtt DeployRole.Arn
+  DbEndpoint:
+    Value: !GetAtt Db.Endpoint.Address
+  ManualSecretsName:
+    Value: !Sub 'clinic-crm/${EnvName}/manual'

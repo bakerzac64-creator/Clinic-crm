@@ -1,0 +1,97 @@
+name: Deploy to AWS Sydney
+# Runs after CI passes on main (and by hand). Builds the app and migration images,
+# pushes them to ECR, runs the migrations as a one-off ECS task, then rolls the app.
+# Uses GitHub's OIDC login to assume the stack's deploy role: no AWS keys are stored.
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      env:
+        description: Environment
+        type: choice
+        options: [prod, staging]
+        default: prod
+
+permissions:
+  id-token: write
+  contents: read
+
+concurrency:
+  group: deploy-${{ inputs.env || 'prod' }}
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-southeast-2
+  AWS_ACCOUNT_ID: '713408817949'   # not a secret; the role's trust policy limits who can use it
+  ENV_NAME: ${{ inputs.env || 'prod' }}
+
+jobs:
+  deploy:
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - name: Log in to AWS
+        uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: arn:aws:iam::${{ env.AWS_ACCOUNT_ID }}:role/clinic-crm-${{ env.ENV_NAME }}-deploy
+          aws-region: ${{ env.AWS_REGION }}
+
+      - name: Read stack outputs
+        id: stack
+        run: |
+          out() { aws cloudformation describe-stacks --stack-name "clinic-crm-$ENV_NAME" \
+            --query "Stacks[0].Outputs[?OutputKey=='$1'].OutputValue" --output text; }
+          {
+            echo "cluster=$(out ClusterName)"
+            echo "service=$(out ServiceName)"
+            echo "migrate=$(out MigrateTaskFamily)"
+            echo "subnets=$(out AppSubnets)"
+            echo "sg=$(out AppSecurityGroup)"
+            echo "logs=$(out LogGroup)"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: Log in to ECR
+        uses: aws-actions/amazon-ecr-login@v2
+
+      - name: Build and push images
+        env:
+          REPO: ${{ env.AWS_ACCOUNT_ID }}.dkr.ecr.ap-southeast-2.amazonaws.com/clinic-crm
+          SHA: ${{ github.event.workflow_run.head_sha || github.sha }}
+        run: |
+          docker build --target run -t "$REPO:$SHA" -t "$REPO:$ENV_NAME" .
+          docker build --target migrate -t "$REPO:migrate-$SHA" -t "$REPO:migrate-$ENV_NAME" .
+          docker push --all-tags "$REPO"
+
+      - name: Run database migrations
+        env:
+          CLUSTER: ${{ steps.stack.outputs.cluster }}
+          FAMILY: ${{ steps.stack.outputs.migrate }}
+          SUBNETS: ${{ steps.stack.outputs.subnets }}
+          SG: ${{ steps.stack.outputs.sg }}
+        run: |
+          task=$(aws ecs run-task --cluster "$CLUSTER" --task-definition "$FAMILY" --launch-type FARGATE \
+            --network-configuration "awsvpcConfiguration={subnets=[$SUBNETS],securityGroups=[$SG],assignPublicIp=ENABLED}" \
+            --query 'tasks[0].taskArn' --output text)
+          echo "migration task: $task"
+          aws ecs wait tasks-stopped --cluster "$CLUSTER" --tasks "$task"
+          code=$(aws ecs describe-tasks --cluster "$CLUSTER" --tasks "$task" --query 'tasks[0].containers[0].exitCode' --output text)
+          echo "exit code: $code"
+          aws logs get-log-events --log-group-name "${{ steps.stack.outputs.logs }}" \
+            --log-stream-name "migrate/migrate/${task##*/}" --query 'events[].message' --output text || true
+          test "$code" = "0"
+
+      - name: Roll out the app
+        env:
+          CLUSTER: ${{ steps.stack.outputs.cluster }}
+          SERVICE: ${{ steps.stack.outputs.service }}
+        run: |
+          aws ecs update-service --cluster "$CLUSTER" --service "$SERVICE" --force-new-deployment > /dev/null
+          aws ecs wait services-stable --cluster "$CLUSTER" --services "$SERVICE"
+          echo "Deployed."
