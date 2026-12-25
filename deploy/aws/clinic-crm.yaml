@@ -48,6 +48,10 @@ Parameters:
   GitHubRepo:
     Type: String
     Default: bakerzac64-creator/Clinic-crm
+  GitHubRepoWithIds:
+    Type: String
+    Default: bakerzac64-creator@362561025/Clinic-crm@1476271164
+    Description: GitHub now puts owner and repo IDs in the OIDC subject (owner@id/repo@id). Both forms are trusted.
 
 Conditions:
   IsProd: !Equals [!Ref EnvName, prod]
@@ -582,6 +586,8 @@ Resources:
                 'token.actions.githubusercontent.com:sub':
                   - !Sub 'repo:${GitHubRepo}:ref:refs/heads/main'
                   - !Sub 'repo:${GitHubRepo}:environment:${EnvName}'
+                  - !Sub 'repo:${GitHubRepoWithIds}:ref:refs/heads/main'
+                  - !Sub 'repo:${GitHubRepoWithIds}:environment:${EnvName}'
       Policies:
         - PolicyName: deploy
           PolicyDocument:
