@@ -57,4 +57,6 @@ Every client email carries the clinic's name and contact line and an unsubscribe
 - [ ] `ERROR_ALERT_EMAIL` set, plus a CloudWatch metric filter on `"event":"app_error"` with an alarm, so errors reach a person.
 - [ ] `DB_POOL_MAX` × number of app tasks stays under the RDS instance's connection limit.
 - [ ] CI runs the RLS tests on every deploy (`.github/workflows/ci.yml` already does).
+- [ ] `main` is protected: changes go in by pull request and the `test` check must pass (needs GitHub Pro while the repo is private).
+- [ ] `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` set, and the app's real hostname added to the "Tendwise signup" widget in Cloudflare.
 - [ ] A privacy and health-advertising lawyer has reviewed the compliance brief in the spec.
